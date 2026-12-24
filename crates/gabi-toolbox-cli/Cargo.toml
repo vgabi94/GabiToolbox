@@ -1,0 +1,21 @@
+[package]
+name = "gabi-toolbox-cli"
+authors.workspace = true
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "gabi-toolbox-cli"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+gabi-toolbox-api.workspace = true
+gabi-toolbox-mcp.workspace = true
+clap = { version = "4", features = ["derive"] }
+[dev-dependencies]
+tempfile.workspace = true
+

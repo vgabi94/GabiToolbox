@@ -1,0 +1,15 @@
+mod catalog;
+mod install;
+mod release;
+mod state;
+pub use catalog::*;
+pub use state::*;
+pub fn is_newer(new: &str, old: &str) -> bool {
+    matches!((semver::Version::parse(new),semver::Version::parse(old)),(Ok(n), Ok(o)) if n>o)
+}
+pub use release::*;
+pub const TITLE: &str = "Gabi's Toolbox";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const PROJECTS: &str = "https://github.com/vgabi94?tab=repositories";
+#[cfg(test)]
+mod tests;

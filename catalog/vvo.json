@@ -1,0 +1,20 @@
+{
+  "id": "vvo",
+  "name": "Virtual Volume Organizer",
+  "summary": "Browse offline drives and backups",
+  "repo": "virtual-volume-organizer",
+  "folder": "VVO",
+  "executable": "VirtualVolumeOrganizer",
+  "data": [
+    "settings.json"
+  ],
+  "targets": {
+    "windows-x86_64": "win-x64"
+  },
+  "asset": "VirtualVolumeOrganizer-{version}-{platform}.exe",
+  "prefix": null,
+  "optional": {
+    "asset": "vvo-{version}-{platform}.exe",
+    "file": "vvo.exe"
+  }
+}

@@ -1,0 +1,26 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+authors = ["Gabriel-Eugen Vaduva"]
+version = "0.1.0-dev"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+gabi-toolbox-core = { path = "crates/gabi-toolbox-core" }
+gabi-toolbox-api = { path = "crates/gabi-toolbox-api" }
+gabi-toolbox-mcp = { path = "crates/gabi-toolbox-mcp" }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = "symbols"
+

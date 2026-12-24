@@ -1,0 +1,18 @@
+{
+  "id": "musicspin",
+  "name": "MusicSpin",
+  "summary": "Hi-res player with a virtual turntable",
+  "repo": "MusicSpin",
+  "folder": "MusicSpin",
+  "executable": "MusicSpin",
+  "data": [
+    ".usrdata"
+  ],
+  "targets": {
+    "windows-x86_64": "win-x64",
+    "windows-aarch64": "win-arm64",
+    "linux-x86_64": "linux-x64",
+    "linux-aarch64": "linux-arm64"
+  },
+  "asset": "musicspin-{version}-{platform}.tar.gz"
+}

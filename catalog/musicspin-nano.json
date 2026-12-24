@@ -1,0 +1,18 @@
+{
+  "id": "musicspin-nano",
+  "name": "MusicSpinNano",
+  "summary": "Lightweight player with CD skins",
+  "repo": "MusicSpinNano",
+  "folder": "MusicSpinNano",
+  "executable": "musicspin-nano",
+  "data": [
+    ".usrdata"
+  ],
+  "targets": {
+    "windows-x86_64": "windows-x86_64.zip",
+    "linux-x86_64": "linux-x86_64.tar.gz",
+    "macos-aarch64": "macos-arm64.tar.gz"
+  },
+  "asset": "musicspin-nano-v{version}-{platform}",
+  "prefix": "musicspin-nano"
+}
