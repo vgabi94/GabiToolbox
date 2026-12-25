@@ -157,6 +157,7 @@ Generated from Cargo.lock for the release target with tools/notices.py.
 | serde_derive v1.0.230 (proc-macro) | MIT OR Apache-2.0 |
 | serde_derive_internals v0.30.0 | MIT OR Apache-2.0 |
 | serde_json v1.0.157 | MIT OR Apache-2.0 |
+| sha1 v0.10.7 | MIT OR Apache-2.0 |
 | sha2 v0.10.9 | MIT OR Apache-2.0 |
 | simd-adler32 v0.3.10 | MIT |
 | skrifa v0.49.0 | MIT OR Apache-2.0 |

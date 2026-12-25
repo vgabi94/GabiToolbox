@@ -1,0 +1,16 @@
+{
+  "id": "gabi-toolbox",
+  "name": "Gabi's Toolbox",
+  "summary": "Portable app launcher",
+  "repo": "GabiToolbox",
+  "folder": "GabiToolbox",
+  "executable": "gabi-toolbox",
+  "data": [".usrdata"],
+  "targets": {
+    "windows-x86_64": "windows-x86_64.zip",
+    "linux-x86_64": "linux-x86_64.tar.gz",
+    "macos-aarch64": "macos-arm64.tar.gz"
+  },
+  "asset": "gabi-toolbox-v{version}-{platform}",
+  "prefix": "gabi-toolbox"
+}

@@ -3,9 +3,10 @@
 mod capture;
 mod controls;
 mod dialogs;
+mod launcher;
 mod style;
 use eframe::egui::{self, viewport::ResizeDirection, *};
-use gabi_toolbox_api::{Action, Policy, Settings, Status, TITLE, Toolbox};
+use gabi_toolbox_api::{Action, LAUNCHER, Launcher, Policy, Settings, Status, TITLE, Toolbox};
 use std::{
     path::PathBuf,
     sync::{
@@ -101,6 +102,7 @@ enum Dialog {
     About,
     License,
     Notices { font_open: bool },
+    Launcher,
 }
 struct Job {
     id: Option<String>,
@@ -109,8 +111,14 @@ struct Job {
     rx: mpsc::Receiver<Result<(), String>>,
 }
 struct Desktop {
+    ctx: Context,
+    /// Tells when the app list in use was stored.
+    stamp: Option<std::time::SystemTime>,
     api: Arc<Toolbox>,
     rows: Vec<Status>,
+    launcher: Launcher,
+    /// Why the last launcher update did not work.
+    launcher_error: Option<String>,
     art: Vec<TextureHandle>,
     logo: TextureHandle,
     settings: Settings,
@@ -129,14 +137,15 @@ impl Desktop {
         apply(ctx, settings.theme);
         let root = tb.store.root()?;
         let rows = tb.list()?;
-        let art = tb
-            .apps
-            .iter()
-            .map(|a| texture(ctx, &a.id, a.artwork))
-            .collect();
+        let launcher = tb.store.launcher()?;
+        let art = artworks(ctx, &tb);
         let mut this = Self {
+            ctx: ctx.clone(),
+            stamp: tb.store.catalog_stamp(),
             art,
             rows,
+            launcher,
+            launcher_error: None,
             root,
             logo: texture(ctx, "logo", LOGO),
             preferences: false,
@@ -148,6 +157,12 @@ impl Desktop {
             last: Instant::now(),
             retry: None,
         };
+        let store = this.api.store.clone();
+        std::thread::spawn(move || {
+            // Leave a version that is being replaced a moment to exit.
+            std::thread::sleep(Duration::from_secs(3));
+            store.clean_launcher_update();
+        });
         if this.settings.check_on_startup {
             this.start(Action::Check(None));
         }
@@ -159,7 +174,9 @@ impl Desktop {
             return;
         }
         self.error = None;
+        self.launcher_error = None;
         let id = match &op {
+            Action::UpdateLauncher => Some(LAUNCHER.to_owned()),
             Action::Install(s, _) | Action::Update(s) | Action::Uninstall(s, _) => Some(s.clone()),
             _ => None,
         };
@@ -186,16 +203,44 @@ impl Desktop {
             let _ = tx.send(result.map(|_| ()).map_err(|e| format!("{e:#}")));
         });
     }
+    /// Rows, artwork and apps share their order, so they are only replaced together.
+    fn reload(&mut self) -> anyhow::Result<()> {
+        let stamp = self.api.store.catalog_stamp();
+        let tb = Toolbox::new(self.api.store.clone())?;
+        let rows = tb.list()?;
+        if let Some(Dialog::Install(i, _) | Dialog::Remove(i, _)) = &mut self.dialog {
+            let id = &self.rows[*i].id;
+            match rows.iter().position(|r| r.id == *id) {
+                Some(at) => *i = at,
+                None => self.dialog = None,
+            }
+        }
+        self.art = artworks(&self.ctx, &tb);
+        self.rows = rows;
+        self.api = Arc::new(tb);
+        self.stamp = stamp;
+        Ok(())
+    }
     fn refresh(&mut self) {
         match self.api.list() {
             Ok(rows) => self.rows = rows,
             Err(e) => self.error = Some(format!("{e:#}")),
         }
+        // An app that left the list goes away once it is uninstalled.
+        let mut apps = self.api.apps.iter().zip(&self.rows);
+        let gone = apps.any(|(a, r)| a.retired && r.installed.is_none());
+        if (gone || self.stamp != self.api.store.catalog_stamp())
+            && let Err(e) = self.reload()
+        {
+            self.error = Some(format!("{e:#}"))
+        }
+        if let Ok(launcher) = self.api.store.launcher() {
+            self.launcher = launcher
+        }
         if let Ok(s) = self.api.store.settings() {
-            self.root = s
-                .root
-                .clone()
-                .unwrap_or_else(|| self.api.store.home.clone());
+            if let Ok(root) = self.api.store.root() {
+                self.root = root
+            }
             self.settings = s;
         }
         self.last = Instant::now();
@@ -203,8 +248,12 @@ impl Desktop {
     fn tick(&mut self, ctx: &Context) {
         if let Some(job) = &self.job {
             ctx.request_repaint_after(Duration::from_millis(80));
-            match job.rx.try_recv() {
+            let result = job.rx.try_recv();
+            let launcher = job.id.as_deref() == Some(LAUNCHER);
+            match result {
                 Err(mpsc::TryRecvError::Empty) => return,
+                Ok(Err(_)) if launcher && job.cancel.load(Ordering::Relaxed) => (),
+                Ok(Err(e)) if launcher => self.launcher_error = Some(e),
                 Ok(Err(e)) => self.error = Some(e),
                 Err(_) => self.error = Some("Worker stopped unexpectedly".into()),
                 Ok(Ok(())) => self.retry = None,
@@ -224,8 +273,10 @@ impl Desktop {
             ui.add_space(24.);
             ui.image((self.logo.id(), Vec2::splat(40.)));
             ui.label(RichText::new(TITLE).font(semibold(17.)));
+            let label = self.launcher_label(ui.available_width() > 300.);
+            let taken = 148. + label.as_ref().map_or(0., |s| button_width(ui, s));
             let r = ui.allocate_response(
-                vec2((ui.available_width() - 148.).max(0.), 50.),
+                vec2((ui.available_width() - taken).max(0.), 50.),
                 Sense::click_and_drag(),
             );
             let on_edge = ui.input(|i| {
@@ -235,6 +286,13 @@ impl Desktop {
             });
             if r.drag_started() && !on_edge {
                 ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag)
+            }
+            if let Some(label) = label
+                && accent(ui, Icon::Update, &label)
+                    .on_hover_text("Update Gabi's Toolbox itself")
+                    .clicked()
+            {
+                self.dialog = Some(Dialog::Launcher)
             }
             let maximize = ui.input(|i| i.viewport().maximized != Some(true));
             if small(ui, Icon::Min, "Minimize").clicked() {
@@ -358,20 +416,11 @@ impl Desktop {
         let body = |x, y| head.left_bottom() + vec2(x, y);
         let color = ui.visuals().text_color();
         let muted = ui.visuals().weak_text_color();
-        p.text(
-            body(18., 16.),
-            Align2::LEFT_TOP,
-            &row.name,
-            semibold(19.),
-            color,
-        );
-        p.text(
-            body(18., 48.),
-            Align2::LEFT_TOP,
-            &app.summary,
-            FontId::proportional(14.),
-            muted,
-        );
+        let name = controls::one_line(ui, &row.name, semibold(19.), color, w - 36.);
+        p.galley(body(18., 16.), name, color);
+        let font = FontId::proportional(14.);
+        let summary = controls::one_line(ui, &app.summary, font, muted, w - 36.);
+        p.galley(body(18., 48.), summary, muted);
         let busy = self.job.as_ref().filter(|j| j.id.as_ref() == Some(&row.id));
         let installed = row.installed.is_some();
         let (status, ink) = if let Some(job) = busy {
@@ -470,6 +519,10 @@ impl Desktop {
             });
         }
     }
+}
+fn artworks(ctx: &Context, tb: &Toolbox) -> Vec<TextureHandle> {
+    let load = |a: &gabi_toolbox_api::App| texture(ctx, &a.id, &a.artwork);
+    tb.apps.iter().map(load).collect()
 }
 fn show_folder(path: &std::path::Path) -> std::io::Result<()> {
     let opener = if cfg!(windows) {

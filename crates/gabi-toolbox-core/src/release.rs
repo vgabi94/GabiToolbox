@@ -37,7 +37,14 @@ impl Release {
     }
 }
 pub type Cache = BTreeMap<String, Release>;
-fn get(url: &str, secs: u64) -> Result<ureq::Body> {
+pub(crate) fn host(address: &str) -> String {
+    #[cfg(feature = "fixture")]
+    if let Ok(server) = std::env::var("TOOLBOX_HOST") {
+        return server;
+    }
+    format!("https://{address}")
+}
+pub(crate) fn get(url: &str, secs: u64) -> Result<ureq::Body> {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(secs)))
         .timeout_connect(Some(Duration::from_secs(12)))
@@ -46,7 +53,8 @@ fn get(url: &str, secs: u64) -> Result<ureq::Body> {
     Ok(agent
         .get(url)
         .header("User-Agent", "gabi-toolbox")
-        .call()?
+        .call()
+        .context("GitHub request failed")?
         .into_body())
 }
 fn select(a: &App, r: GitRelease) -> Result<Release> {
@@ -81,7 +89,8 @@ impl Store {
         a.target().context("Unsupported target")?;
         let mut body = get(
             &format!(
-                "https://api.github.com/repos/vgabi94/{}/releases/latest",
+                "{}/repos/vgabi94/{}/releases/latest",
+                host("api.github.com"),
                 a.repo
             ),
             25,
@@ -105,8 +114,11 @@ pub(crate) fn download(
     progress: &mut Progress<'_>,
 ) -> Result<()> {
     let url = format!(
-        "https://github.com/vgabi94/{}/releases/download/v{}/{}",
-        app.repo, release.version, asset.name
+        "{}/vgabi94/{}/releases/download/v{}/{}",
+        host("github.com"),
+        app.repo,
+        release.version,
+        asset.name
     );
     let digest = asset
         .digest
@@ -119,7 +131,7 @@ pub(crate) fn download(
     let mut buf = [0; 65536];
     let end = offset + asset.size;
     loop {
-        let n = src.read(&mut buf)?;
+        let n = src.read(&mut buf).context("Download interrupted")?;
         if n == 0 {
             break;
         }

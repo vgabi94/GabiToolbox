@@ -7,6 +7,9 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+/// Folder for installed apps beside the launcher, unless the user picks another one.
+pub const APPS: &str = "app";
+
 #[derive(Debug, Clone)]
 pub struct Store {
     pub home: PathBuf,
@@ -101,12 +104,15 @@ impl Default for Registry {
 }
 impl Store {
     pub fn portable() -> Result<Self> {
-        Ok(Self {
+        let store = Self {
             home: std::env::current_exe()?
                 .parent()
                 .context("Missing executable directory")?
                 .into(),
-        })
+        };
+        store.settle_launcher();
+        let _ = store.adopt_old_layout();
+        Ok(store)
     }
     pub fn state(&self) -> PathBuf {
         self.home.join(".usrdata")
@@ -151,7 +157,59 @@ impl Store {
         Ok(s)
     }
     pub fn root(&self) -> Result<PathBuf> {
-        Ok(self.settings()?.root.unwrap_or_else(|| self.home.clone()))
+        match self.settings()?.root {
+            Some(root) => Ok(root),
+            None => self.default_root(),
+        }
+    }
+    /// Early versions kept apps directly beside the launcher. Such a copy stays in use
+    /// until `adopt_old_layout` has moved it.
+    pub fn default_root(&self) -> Result<PathBuf> {
+        let old = self.old_layout()?.iter().any(|(_, installed)| *installed);
+        Ok(if old {
+            self.home.clone()
+        } else {
+            self.home.join(APPS)
+        })
+    }
+    /// Folders left from the old layout, and whether their app is installed.
+    fn old_layout(&self) -> Result<Vec<(String, bool)>> {
+        let mut found = vec![];
+        let registry = self.registry()?;
+        for app in self.catalog()? {
+            let dir = self.home.join(&app.folder);
+            if !dir.is_dir() || self.home.join(APPS).join(&app.folder).exists() {
+                continue;
+            }
+            let installed = registry.apps.contains_key(&app.id);
+            // Settings kept after an uninstall move as well, but nobody else's folder does.
+            let mut ours = true;
+            for entry in fs::read_dir(&dir)? {
+                let name = entry?.file_name();
+                ours &= app.data.iter().any(|d| name == d.as_str());
+            }
+            if installed || ours {
+                found.push((app.folder, installed));
+            }
+        }
+        Ok(found)
+    }
+    /// Move apps from beside the launcher into its app folder: all of them, or none when
+    /// one is in use. The next start tries again.
+    pub(crate) fn adopt_old_layout(&self) -> Result<()> {
+        if self.settings()?.root.is_some() || self.old_layout()?.is_empty() {
+            return Ok(());
+        }
+        let _guard = self.lock("operation.lock")?;
+        let apps = self.home.join(APPS);
+        let mut moves = vec![];
+        for (folder, _) in self.old_layout()? {
+            crate::install::check_path(&self.home, Path::new(&folder))?;
+            moves.push((self.home.join(&folder), apps.join(&folder)));
+        }
+        let unused = tempfile::tempdir_in(self.state())?;
+        crate::install::transact(moves, unused, || Ok(()))?;
+        Ok(())
     }
     pub fn registry(&self) -> Result<Registry> {
         let r: Registry = self.load("installed.json")?;
@@ -182,7 +240,8 @@ impl Store {
         let _guard = self.lock("operation.lock")?;
         let mut s = self.settings()?;
         let root = root.map(std::path::absolute).transpose()?;
-        let path = root.as_deref().unwrap_or(&self.home);
+        let default = self.default_root()?;
+        let path = root.as_deref().unwrap_or(&default);
         ensure!(
             self.registry()?.apps.is_empty() || path == self.root()?,
             "Uninstall managed apps before changing the folder. Kept data stays in the old location."

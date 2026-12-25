@@ -101,9 +101,10 @@ pub fn setup(ctx: &Context) {
     }
 }
 pub fn texture(ctx: &Context, id: &str, bytes: &[u8]) -> TextureHandle {
+    // Pictures of new apps are downloaded. A damaged one leaves its card plain.
     let img = image::load_from_memory(bytes)
-        .expect("bundled PNG")
-        .into_rgba8();
+        .map(|i| i.into_rgba8())
+        .unwrap_or_else(|_| image::RgbaImage::from_pixel(1, 1, image::Rgba([44, 51, 66, 255])));
     ctx.load_texture(
         id,
         ColorImage::from_rgba_unmultiplied(
@@ -297,6 +298,24 @@ pub fn primary(ui: &mut Ui, ic: Option<Icon>, label: &str) -> bool {
             None => Button::new(text),
         };
         ui.add(button.stroke(Stroke::NONE).fill(col)).clicked()
+    })
+    .inner
+}
+/// Room that a button with an icon and this label takes in a row.
+pub fn button_width(ui: &Ui, label: &str) -> f32 {
+    let text = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), semibold(15.), MINT);
+    let s = ui.spacing();
+    text.size().x + 20. + s.icon_spacing + 2. * s.button_padding.x + s.item_spacing.x
+}
+/// A plain button with its icon and label in the accent color.
+pub fn accent(ui: &mut Ui, ic: Icon, label: &str) -> Response {
+    ui.scope(|ui| {
+        let color = ui.visuals().hyperlink_color;
+        ui.visuals_mut().override_text_color = Some(color);
+        let text = button_text(label).color(color);
+        ui.add(Button::new((ic.atom(), text)).stroke(Stroke::NONE))
     })
     .inner
 }

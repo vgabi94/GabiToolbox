@@ -1,8 +1,11 @@
 mod catalog;
 mod install;
+mod launcher;
 mod release;
+mod remote;
 mod state;
 pub use catalog::*;
+pub use launcher::*;
 pub use state::*;
 pub fn is_newer(new: &str, old: &str) -> bool {
     matches!((semver::Version::parse(new),semver::Version::parse(old)),(Ok(n), Ok(o)) if n>o)

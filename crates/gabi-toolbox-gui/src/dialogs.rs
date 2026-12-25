@@ -29,6 +29,7 @@ impl Desktop {
         self.dialog = Some(Dialog::Folder(self.settings.root.clone()))
     }
     pub(super) fn settings_ui(&mut self, ui: &mut Ui) {
+        let left = ui.cursor().left();
         ui.horizontal(|ui| {
             ui.add_space(-ICON_INSET);
             if small(ui, Icon::Back, "Back to apps").clicked() {
@@ -38,75 +39,82 @@ impl Desktop {
         });
         ui.add_space(12.);
         let old = self.settings.clone();
-        let entries = [
+        let entries: [(&str, &str); 6] = [
             ("Apps folder", "All managed apps share one location."),
             (
                 "Check for updates on startup",
-                "Look for new releases on GitHub.",
+                "Look for new versions of your apps and this launcher.",
             ),
+            (TITLE, &self.launcher_status()),
             ("Theme", "Follow the system or choose a theme."),
             ("CLI & MCP", "Run commands or connect an AI agent."),
-            (
-                "More projects",
-                "Explore Gabriel-Eugen Vaduva’s GitHub repositories.",
-            ),
+            ("More projects", "Explore my GitHub repositories."),
         ];
-        for (i, (title, help)) in entries.iter().enumerate() {
-            ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width() - 205., 48.),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        ui.spacing_mut().item_spacing.y = 3.;
-                        ui.label(RichText::new(*title).font(semibold(17.)));
-                        ui.weak(*help);
-                    },
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| match i {
-                    0 => {
-                        if action(ui, Icon::Folder, "Change folder") {
-                            self.folder()
+        // The header's back arrow hangs over the left edge. The rows do not.
+        let mut rows = ui.available_rect_before_wrap();
+        rows.min.x = left;
+        ui.scope_builder(UiBuilder::new().max_rect(rows), |ui| {
+            for (i, (title, help)) in entries.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.allocate_ui_with_layout(
+                        vec2(ui.available_width() - 205., 48.),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = 3.;
+                            ui.label(RichText::new(*title).font(semibold(17.)));
+                            ui.weak(*help);
+                        },
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| match i {
+                        0 => {
+                            if action(ui, Icon::Folder, "Change folder") {
+                                self.folder()
+                            }
                         }
-                    }
-                    1 => {
-                        switch(ui, &mut self.settings.check_on_startup, title);
-                    }
-                    2 => {
-                        ComboBox::from_id_salt("theme")
-                            .selected_text(button_text(&format!("{:?}", self.settings.theme)))
-                            .icon(|ui, rect, _, _| {
-                                let c = rect.center();
-                                let path = [(-4.5, -2.), (0., 2.5), (4.5, -2.)];
-                                let path = path.map(|(x, y)| c + vec2(x, y)).to_vec();
-                                let pen = Stroke::new(1.7, ui.visuals().text_color());
-                                ui.painter().add(Shape::line(path, pen));
-                            })
-                            .show_ui(ui, |ui| {
-                                for t in [Preference::System, Preference::Dark, Preference::Light] {
-                                    ui.selectable_value(
-                                        &mut self.settings.theme,
-                                        t,
-                                        format!("{t:?}"),
-                                    );
-                                }
-                            });
-                    }
-                    3 => {
-                        if ui.button(button_text("View setup")).clicked() {
-                            self.agents()
+                        1 => {
+                            switch(ui, &mut self.settings.check_on_startup, title);
                         }
-                    }
-                    _ => {
-                        if action(ui, Icon::External, "View repositories") {
-                            self.projects(ui.ctx());
+                        2 => self.launcher_button(ui),
+                        3 => {
+                            ComboBox::from_id_salt("theme")
+                                .selected_text(button_text(&format!("{:?}", self.settings.theme)))
+                                .icon(|ui, rect, _, _| {
+                                    let c = rect.center();
+                                    let path = [(-4.5, -2.), (0., 2.5), (4.5, -2.)];
+                                    let path = path.map(|(x, y)| c + vec2(x, y)).to_vec();
+                                    let pen = Stroke::new(1.7, ui.visuals().text_color());
+                                    ui.painter().add(Shape::line(path, pen));
+                                })
+                                .show_ui(ui, |ui| {
+                                    for t in
+                                        [Preference::System, Preference::Dark, Preference::Light]
+                                    {
+                                        ui.selectable_value(
+                                            &mut self.settings.theme,
+                                            t,
+                                            format!("{t:?}"),
+                                        );
+                                    }
+                                });
                         }
-                    }
+                        4 => {
+                            if ui.button(button_text("View setup")).clicked() {
+                                self.agents()
+                            }
+                        }
+                        _ => {
+                            if action(ui, Icon::External, "View repositories") {
+                                self.projects(ui.ctx());
+                            }
+                        }
+                    });
                 });
-            });
-            if i != 4 {
-                ui.separator();
+                if i != 5 {
+                    // Six rows fit the default window without scrolling.
+                    ui.add(Separator::default().spacing(3.));
+                }
             }
-        }
+        });
         if old.theme != self.settings.theme
             || old.check_on_startup != self.settings.check_on_startup
         {
@@ -133,11 +141,18 @@ impl Desktop {
             Dialog::About => "About".into(),
             Dialog::License => "License".into(),
             Dialog::Notices { .. } => "Third-party notices".into(),
+            Dialog::Launcher => self.launcher_title().into(),
         };
+        // A running update ends by itself or through its Cancel button.
+        let locked = matches!(view, Dialog::Launcher) && self.launcher_job().is_some();
         let mut close = false;
         let mut next = None;
         let mut out = DialogResult::default();
-        let id = Id::unique(&title);
+        // The update dialog changes its title as it goes, but stays one dialog.
+        let id = match view {
+            Dialog::Launcher => Id::unique(LAUNCHER),
+            _ => Id::unique(&title),
+        };
         let area = Modal::default_area(id).default_height(ctx.content_rect().height() - 28.);
         // About and its two pages have a ruled title bar, the other dialogs do not.
         let pages = matches!(
@@ -171,9 +186,11 @@ impl Desktop {
                     }
                 }
                 ui.heading(&title);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    close = small(ui, Icon::Close, "Close dialog").clicked()
-                });
+                if !locked {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        close = small(ui, Icon::Close, "Close dialog").clicked()
+                    });
+                }
             });
             if pages {
                 ui.add_space(11.);
@@ -191,8 +208,11 @@ impl Desktop {
             self.error = Some(e);
             close = true
         }
-        if response.should_close() {
+        if response.should_close() && !locked {
             close = true
+        }
+        if close && matches!(view, Dialog::Launcher) {
+            self.launcher_error = None
         }
         if !close {
             self.dialog = next.or(out.next).or(Some(view))
@@ -206,7 +226,8 @@ impl Desktop {
                 ui.add_space(12.);
                 ui.weak("Each app gets its own subfolder in one shared location.");
                 ui.add_space(20.);
-                let home = self.api.store.home.display().to_string();
+                let home = self.api.store.default_root().unwrap_or_default();
+                let home = home.display().to_string();
                 if choice(ui, root.is_none(), "Next to Gabi's Toolbox", &home)
                     .on_hover_text(home)
                     .clicked()
@@ -316,6 +337,7 @@ impl Desktop {
                 });
             }
             Dialog::Agents(policy) => self.agents_ui(ui, policy, out),
+            Dialog::Launcher => self.launcher_ui(ui, out),
             Dialog::About => {
                 ui.add_space(21.);
                 ui.vertical_centered(|ui| {
@@ -494,7 +516,10 @@ impl Desktop {
     }
 }
 fn cancel(ui: &mut Ui, out: &mut DialogResult) {
-    let button = Button::new(button_text("Cancel")).stroke(Stroke::NONE);
+    dismiss(ui, "Cancel", out)
+}
+pub(super) fn dismiss(ui: &mut Ui, label: &str, out: &mut DialogResult) {
+    let button = Button::new(button_text(label)).stroke(Stroke::NONE);
     out.close |= ui.add(button).clicked()
 }
 /// A title and description on the left, and `room` for one control on the right.
@@ -550,8 +575,8 @@ fn is_section(line: &str) -> bool {
             .is_some_and(|(n, _)| n.parse::<u8>().is_ok())
 }
 #[derive(Default)]
-struct DialogResult {
-    close: bool,
+pub(super) struct DialogResult {
+    pub(super) close: bool,
     next: Option<Dialog>,
     failure: Option<String>,
 }

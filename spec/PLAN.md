@@ -32,7 +32,7 @@ Build a portable Rust launcher for published apps. Treat the adjacent GabiToolbo
 
 ## 3. Define portable state and the catalog
 
-- [x] Resolve the launcher directory from current_exe(), independent of the shell working directory. Default to that directory as the single apps root. Frame 02 offers this default or one folder chosen by the user. Store the default as a relative choice so moving the portable folder works. Show the resolved root in the footer. Report unwritable locations and offer the picker.
+- [x] Resolve the launcher directory from current_exe(), independent of the shell working directory. Default to its `app` subfolder as the single apps root. Frame 02 offers this default or one folder chosen by the user. Store the default as a relative choice so moving the portable folder works. Show the resolved root in the footer. Report unwritable locations and offer the picker.
 - [x] Use versioned .usrdata/settings.json, installed.json and mcp.json next to the executable, atomic state replacement and cross-process locks. Test that malformed configuration survives failed edits.
 - [ ] Verify storage errors on a read-only launcher volume and provide a recovery UI.
 - [x] Give each app its own subfolder under one shared root. Show the read-only installation path in frame 03. Block changing folders while apps are installed.
@@ -40,6 +40,10 @@ Build a portable Rust launcher for published apps. Treat the adjacent GabiToolbo
 - [x] Build a bundled catalog from one manifest per app plus artwork, discovered at build time. Start with MusicSpin, MusicSpinNano and Virtual Volume Organizer (VVO). Verify each upstream repository, release naming and archive layout against real release metadata before encoding rules. Mock versions, sizes and paths are examples.
 - [x] Define stable ID, display name, summary, icon, upstream repository, folder slug, platform and architecture selectors, archive format, extraction prefix, executable paths, optional components, checksum source and data paths. Validate unique IDs and folders, safe relative paths and unambiguous asset matching. Support reusable package strategies for differing layouts. Keep app-specific branches out of GUI, CLI and MCP.
 - [x] Document the manifest and artwork recipe in docs/adding-apps.md.
+- [x] Move apps and kept settings from the earlier default, directly beside the launcher, into `app` at startup. Move all or none, keep using the old place while one is in use, and leave unrelated folders alone. Tested on a copy of a real installation.
+- [x] Download the app list from `catalog/` in `vgabi94/GabiToolbox` with every full update check, so apps can be added without a launcher release. Compare Git blob hashes and fetch only changed files, validate each entry, keep the last good version of a broken one, store the list by swapping one folder and fall back to the built-in list. Only repositories under vgabi94 can be named. Keep installed apps manageable after they leave the list, and never let an entry move an installed app's folder.
+- [x] Show a changed list in an open window, including changes made by the CLI.
+- [ ] Repeat the list download against the real repository once it is public.
 - [ ] Prove extensibility with a fourth manifest and icon. Verify it appears in the grid, CLI and MCP and passes install and removal tests.
 
 ## 4. Implement one lifecycle for all interfaces
@@ -51,6 +55,16 @@ Build a portable Rust launcher for published apps. Treat the adjacent GabiToolbo
 - [x] Test update rollback on a simulated mid-activation failure, data retention, purge consent, malformed packages and refusal to overwrite unmanaged files.
 - [ ] Add durable transaction recovery after a crash. Test network loss, locked files, corrupted downloads and restart recovery.
 - [x] Confirm uninstall and preserve data by default. Require --yes on the CLI, explicit confirmation through MCP and separate consent to purge declared data. Verify MusicSpinNano keeps .usrdata through removal and reinstall.
+
+### Launcher self-update
+
+- [x] Check the launcher's own GitHub release with the app updates, on startup when that setting is on and on request. Stay quiet while no release is published (404).
+- [x] Never download or install without approval: **Update now** in the GUI (frames 17–21 and Settings, frame 08) or `self-update --yes` in the CLI. Report the version through MCP, but offer no MCP tool that installs it.
+- [x] Verify the SHA-256 digest, stage beside the state folder, refuse packages that touch `.usrdata` or an app folder, replace the desktop executable last and roll back on failure. Keep replaced executables until the next start, because Windows cannot delete a running program.
+- [x] Test with two real builds (0.1.0-dev to 0.2.0) and a local release server: missing release, wrong digest, cut connection, update during a running GUI and MCP server, restart, cleanup, and untouched app data and settings. The `capture` feature reads releases from `TOOLBOX_HOST`; normal builds ignore it.
+- [x] Create the release ZIP in `tools/package.ps1`.
+- [ ] Publish `vgabi94/GabiToolbox` and repeat the update with a real GitHub release. Until then the check finds nothing.
+- [ ] Recover when the process is killed between two file renames. Package and test Linux and macOS.
 
 ## 5. Deliver the CLI and agent integration
 
@@ -100,9 +114,9 @@ Build a portable Rust launcher for published apps. Treat the adjacent GabiToolbo
 
 ## Verification handoff · Windows x64 · 2026-12-24
 
-The first development build is in `target/portable`. Run `tools/package.ps1` to rebuild from Cargo.lock. Source changes are uncommitted.
+The first development build is in `target/portable`. Run `tools/package.ps1` to rebuild from Cargo.lock. 
 
-- Passed `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (11 tests) and `cargo build --locked --workspace --release`.
+- Passed `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (17 tests) and `cargo build --locked --workspace --release`.
 - Verified CLI install and uninstall of MusicSpin 1.2.0, MusicSpinNano 1.1.0 and VVO 2.1.1 with the optional CLI in a disposable directory. An authorized MCP session reinstalled and removed Nano without losing the test data. No downloaded app executables were run.
 - Rendered the actual desktop app and compared it with the mock. The command text and dialog clipping found in early captures are fixed. Captures and logs are local under `spec/verification/`.
 - Remaining work is tracked above.

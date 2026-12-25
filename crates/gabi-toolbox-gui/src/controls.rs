@@ -17,7 +17,7 @@ fn toggled(on: &mut bool, r: &mut Response) {
     }
 }
 /// One line of text that ends in "…" when it does not fit.
-fn one_line(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> Arc<Galley> {
+pub fn one_line(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> Arc<Galley> {
     let mut job = text::LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = text::TextWrapping::truncate_at_width(width);
     ui.painter().layout_job(job)

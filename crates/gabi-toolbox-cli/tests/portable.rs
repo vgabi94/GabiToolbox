@@ -21,7 +21,10 @@ fn portable_root_and_confirmation() {
     let folder = d.path().join("portable folder");
     fs::create_dir(&folder).unwrap();
     let cli = copy_cli(&folder);
-    assert_eq!(run(&cli, &["root"], true)["root"], json!(folder));
+    assert_eq!(
+        run(&cli, &["root"], true)["root"],
+        json!(folder.join("app"))
+    );
     assert!(run(&cli, &["list"], true)["apps"].as_array().unwrap().len() >= 3);
     assert!(
         run(&cli, &["uninstall", "musicspin"], false)["error"]
@@ -39,7 +42,7 @@ fn portable_root_and_confirmation() {
     fs::rename(&folder, &moved).unwrap();
     assert_eq!(
         run(&moved.join(cli.file_name().unwrap()), &["root"], true)["root"],
-        json!(moved)
+        json!(moved.join("app"))
     );
 }
 #[test]

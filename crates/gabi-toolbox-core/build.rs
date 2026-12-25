@@ -16,7 +16,7 @@ fn main() {
         let icon = path.with_extension("png");
         let stem = path.file_stem().unwrap();
         src.push_str(&format!(
-            "({stem:?},include_str!({path:?}),include_bytes!({icon:?})),"
+            "({stem:?},include_bytes!({path:?}),include_bytes!({icon:?})),"
         ));
     }
     src.push(']');

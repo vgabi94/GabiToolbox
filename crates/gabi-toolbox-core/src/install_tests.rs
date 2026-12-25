@@ -1,5 +1,4 @@
 use super::*;
-use crate::catalog;
 use tempfile::tempdir;
 fn receipt(dir: &Path, version: &str) -> Installed {
     Installed {
@@ -14,11 +13,12 @@ fn update_rollback_then_remove_preserves_user_files() -> Result<()> {
     let s = Store {
         home: home.path().into(),
     };
-    let mut app = catalog()?.remove(0);
+    let mut app = s.catalog()?.remove(0);
     app.id = "fixture".into();
     app.folder = "fixture".into();
-    let target = s.home.join(&app.folder);
-    let stage = tempdir_in(&s.home)?;
+    let target = s.root()?.join(&app.folder);
+    fs::create_dir_all(s.root()?)?;
+    let stage = tempdir_in(s.root()?)?;
     let package = stage.path().join(app.binary());
     fs::write(&package, "v1")?;
     s.replace(
@@ -62,12 +62,13 @@ fn refuse_overwrites_and_bad_archives() -> Result<()> {
     let s = Store {
         home: home.path().into(),
     };
-    let app = catalog()?.remove(0);
-    let dir = s.home.join(&app.folder);
-    fs::create_dir(&dir)?;
+    let app = s.catalog()?.remove(0);
+    let dir = s.root()?.join(&app.folder);
+    fs::create_dir_all(&dir)?;
     let file = dir.join(app.binary());
     fs::write(&file, "mine")?;
-    let stage = tempdir_in(&s.home)?;
+    fs::create_dir_all(s.root()?)?;
+    let stage = tempdir_in(s.root()?)?;
     fs::write(stage.path().join(app.binary()), "other")?;
     assert!(
         s.replace(
@@ -95,11 +96,12 @@ fn refuse_overwrites_and_bad_archives() -> Result<()> {
 #[test]
 fn purge_is_explicit_and_untracked_files_survive() -> Result<()> {
     let d = tempdir()?;
-    let app = catalog()?.remove(0);
     let s = Store {
         home: d.path().into(),
     };
-    let stage = tempdir_in(&s.home)?;
+    let app = s.catalog()?.remove(0);
+    fs::create_dir_all(s.root()?)?;
+    let stage = tempdir_in(s.root()?)?;
     fs::write(stage.path().join(app.binary()), "bin")?;
     s.replace(
         &app,
@@ -107,7 +109,7 @@ fn purge_is_explicit_and_untracked_files_survive() -> Result<()> {
         Some(receipt(stage.path(), "1.0.0")),
         false,
     )?;
-    let dest = s.home.join(&app.folder);
+    let dest = s.root()?.join(&app.folder);
     fs::create_dir(dest.join(".usrdata"))?;
     fs::write(dest.join(".usrdata/playlist"), "test")?;
     fs::write(dest.join("unrelated"), "unrelated")?;

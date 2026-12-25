@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::BTreeMap,
     env::consts,
     path::{Component, Path},
 };
@@ -21,7 +21,10 @@ pub struct App {
     pub prefix: Option<String>,
     pub optional: Option<Extra>,
     #[serde(skip)]
-    pub artwork: &'static [u8],
+    pub artwork: Vec<u8>,
+    /// Taken off the list, but still installed here.
+    #[serde(skip)]
+    pub retired: bool,
 }
 #[derive(Debug, Deserialize)]
 pub struct Extra {
@@ -57,42 +60,57 @@ pub(crate) fn safe(path: &Path) -> Result<()> {
     }
     Ok(())
 }
-pub fn catalog() -> Result<Vec<App>> {
-    let files: &[(&str, &str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
-    let mut folders = HashSet::new();
+/// Check one entry on its own. Entries can come from the network, so trust nothing in them.
+pub(crate) fn parse(stem: &str, json: &[u8], artwork: Vec<u8>) -> Result<App> {
+    let mut a: App = serde_json::from_slice(json)?;
+    ensure!(stem == a.id, "The id must match the file name");
+    for s in [&a.id, &a.folder, &a.executable, &a.repo] {
+        ensure!(
+            !s.is_empty()
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)),
+            "Invalid identifier: {s}"
+        );
+    }
+    ensure!(a.id != crate::LAUNCHER, "Reserved id");
+    for s in a
+        .data
+        .iter()
+        .chain(&a.prefix)
+        .chain(a.optional.iter().map(|x| &x.file))
+    {
+        safe(Path::new(s))?
+    }
+    ensure!(
+        !a.targets.is_empty() && a.asset.contains("{version}") && a.asset.contains("{platform}"),
+        "Incomplete package metadata"
+    );
+    let size = |at| u32::from_be_bytes(artwork[at..at + 4].try_into().unwrap());
+    ensure!(
+        artwork.len() > 24
+            && artwork.starts_with(b"\x89PNG\r\n\x1a\n")
+            && (1..=2048).contains(&size(16))
+            && (1..=2048).contains(&size(20)),
+        "The picture must be a PNG of 592 x 256 pixels"
+    );
+    a.artwork = artwork;
+    Ok(a)
+}
+/// An app together with the file it was read from.
+pub(crate) struct Entry {
+    pub app: App,
+    pub json: Vec<u8>,
+}
+/// The list this launcher was built with, for the first start and for use offline.
+pub(crate) fn bundled() -> Result<Vec<Entry>> {
+    let files: &[(&str, &[u8], &[u8])] = include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
     files
         .iter()
         .map(|&(stem, json, artwork)| {
-            let mut a: App = serde_json::from_str(json)
+            let app = parse(stem, json, artwork.to_vec())
                 .with_context(|| format!("Invalid catalog entry {stem}"))?;
-            ensure!(
-                stem == a.id && folders.insert(a.folder.to_lowercase()),
-                "Duplicate folder or incorrect ID: {stem}"
-            );
-            for s in [&a.id, &a.folder, &a.executable, &a.repo] {
-                ensure!(
-                    !s.is_empty()
-                        && s.bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)),
-                    "Invalid identifier: {s}"
-                );
-            }
-            for s in a
-                .data
-                .iter()
-                .chain(&a.prefix)
-                .chain(a.optional.iter().map(|x| &x.file))
-            {
-                safe(Path::new(s))?
-            }
-            ensure!(
-                !a.targets.is_empty()
-                    && a.asset.contains("{version}")
-                    && a.asset.contains("{platform}"),
-                "Incomplete package metadata: {stem}"
-            );
-            a.artwork = artwork;
-            Ok(a)
+            let json = json.to_vec();
+            Ok(Entry { app, json })
         })
         .collect()
 }

@@ -1,6 +1,6 @@
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
-use gabi_toolbox_api::{Action, Toolbox, VERSION};
+use gabi_toolbox_api::{Action, TITLE, Toolbox, VERSION};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -42,6 +42,11 @@ enum Cmd {
         yes: bool,
         #[arg(long, requires = "yes")]
         remove_data: bool,
+    },
+    /// Check for a new launcher version. Add --yes to install it.
+    SelfUpdate {
+        #[arg(long)]
+        yes: bool,
     },
     /// Show the shared apps folder or select a folder.
     Root {
@@ -90,6 +95,11 @@ fn run(args: Args) -> Result<Value> {
             ensure!(yes, "Pass --yes to confirm uninstall");
             Action::Uninstall(id, remove_data)
         }
+        Cmd::SelfUpdate { yes: true } => Action::UpdateLauncher,
+        Cmd::SelfUpdate { yes: false } => {
+            tb.store.check_launcher()?;
+            return Ok(json!({"launcher":tb.store.launcher()?}));
+        }
         Cmd::Root { path, portable } => {
             return Ok(
                 json!({"root":if portable||path.is_some(){tb.store.configure(path.as_deref())?}else{tb.store.root()?}}),
@@ -125,6 +135,20 @@ fn run(args: Args) -> Result<Value> {
         Ok(())
     })
 }
+fn launcher_line(v: &Value) -> String {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    let installed = text(&v["installed"]);
+    if v["update_available"] == true {
+        let latest = text(&v["latest"]["version"]);
+        format!(
+            "{TITLE} {latest} is available, {installed} is installed. Run self-update --yes to install it."
+        )
+    } else if v["latest"].is_null() {
+        format!("{TITLE} {installed} is installed. No published release was found.")
+    } else {
+        format!("{TITLE} {installed} is up to date.")
+    }
+}
 fn main() {
     let args = Args::parse();
     let machine = args.json;
@@ -132,6 +156,9 @@ fn main() {
         Ok(Value::Null) => (),
         Ok(v) if machine => println!("{v}"),
         Ok(v) if v["apps"].is_array() => {
+            for problem in v["skipped"].as_array().into_iter().flatten() {
+                eprintln!("Skipped {}", problem.as_str().unwrap_or_default())
+            }
             for app in v["apps"].as_array().unwrap() {
                 println!(
                     "{:<24} installed: {:<14} latest: {}",
@@ -140,7 +167,11 @@ fn main() {
                     app["latest"]["version"].as_str().unwrap_or("-")
                 )
             }
+            if v["launcher"]["update_available"] == true {
+                println!("{}", launcher_line(&v["launcher"]))
+            }
         }
+        Ok(v) if v["launcher"].is_object() => println!("{}", launcher_line(&v["launcher"])),
         Ok(v) => println!("{v:#}"),
         Err(e) => {
             if machine {

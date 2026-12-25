@@ -27,4 +27,4 @@ winresource = "0.1"
 
 
 [features]
-capture = []
+capture = ["gabi-toolbox-api/fixture"]

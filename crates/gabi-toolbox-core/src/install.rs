@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use tempfile::tempdir_in;
+use tempfile::{TempDir, tempdir_in};
 use walkdir::WalkDir;
 
 fn hash(path: &Path) -> Result<String> {
@@ -16,7 +16,7 @@ fn hash(path: &Path) -> Result<String> {
     io::copy(&mut File::open(path)?, &mut h)?;
     Ok(format!("{:x}", h.finalize()))
 }
-fn unpack(source: &Path, name: &str, a: &App, dir: &Path) -> Result<()> {
+pub(crate) fn unpack(source: &Path, name: &str, a: &App, dir: &Path) -> Result<()> {
     let mut available = 2_000_000_000u64;
     let mut extract = |path: &Path, from: &mut dyn Read, exec: bool| -> Result<()> {
         let path = path.strip_prefix(".").unwrap_or(path);
@@ -81,7 +81,7 @@ fn unpack(source: &Path, name: &str, a: &App, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn file_list(dir: &Path) -> Result<BTreeMap<PathBuf, String>> {
+pub(crate) fn file_list(dir: &Path) -> Result<BTreeMap<PathBuf, String>> {
     let mut files = BTreeMap::new();
     for entry in WalkDir::new(dir).min_depth(1) {
         let entry = entry?;
@@ -94,7 +94,7 @@ fn file_list(dir: &Path) -> Result<BTreeMap<PathBuf, String>> {
 }
 
 // Refuse redirections through symlinks or Windows junctions in a managed folder.
-fn check_path(dir: &Path, rel: &Path) -> Result<()> {
+pub(crate) fn check_path(dir: &Path, rel: &Path) -> Result<()> {
     safe(rel)?;
     let mut dest = dir.to_path_buf();
     for part in std::iter::once(Path::new("")).chain(rel.iter().map(Path::new)) {
@@ -120,6 +120,38 @@ fn check_path(dir: &Path, rel: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Rename files in order, then commit. Any failure renames them back in reverse order.
+/// The backup folder is kept only when that fails too.
+pub(crate) fn transact(
+    moves: Vec<(PathBuf, PathBuf)>,
+    backup: TempDir,
+    commit: impl FnOnce() -> Result<()>,
+) -> Result<TempDir> {
+    let mut done = 0;
+    let apply = || -> Result<()> {
+        for (src, dst) in &moves {
+            fs::create_dir_all(dst.parent().unwrap())?;
+            fs::rename(src, dst).with_context(|| {
+                format!("Cannot move {}. Close the app and retry.", src.display())
+            })?;
+            done += 1;
+        }
+        commit()
+    };
+    if let Err(e) = apply() {
+        let mut failures = false;
+        for (src, dst) in moves[..done].iter().rev() {
+            failures |= fs::rename(dst, src).is_err()
+        }
+        if failures {
+            let saved = backup.keep();
+            bail!("{e:#}. Recovery files: {}", saved.display())
+        }
+        return Err(e);
+    }
+    Ok(backup)
 }
 
 impl Store {
@@ -269,35 +301,14 @@ impl Store {
             reg.apps.insert(a.id.clone(), new);
         }
         let backup = tempdir_in(&root)?;
-        let mut moved = Vec::new();
-        let mut apply = || -> Result<()> {
-            for (from, to, paths) in [
-                (dest.as_path(), backup.path(), &take),
-                (stage, dest.as_path(), &put),
-            ] {
-                for rel in paths {
-                    let src = from.join(rel);
-                    let dst = to.join(rel);
-                    fs::create_dir_all(dst.parent().unwrap())?;
-                    fs::rename(&src, &dst).with_context(|| {
-                        format!("Cannot move {}. Close the app and retry.", src.display())
-                    })?;
-                    moved.push((src, dst));
-                }
-            }
-            self.write("installed.json", &reg)
-        };
-        if let Err(e) = apply() {
-            let mut failures = false;
-            for (src, dst) in moved.iter().rev() {
-                failures |= fs::rename(dst, src).is_err()
-            }
-            if failures {
-                let saved = backup.keep();
-                bail!("{e:#}. Recovery files: {}", saved.display())
-            }
-            return Err(e);
+        let mut moves = Vec::new();
+        for (from, to, paths) in [
+            (dest.as_path(), backup.path(), &take),
+            (stage, dest.as_path(), &put),
+        ] {
+            moves.extend(paths.iter().map(|rel| (from.join(rel), to.join(rel))));
         }
+        let _old = transact(moves, backup, || self.write("installed.json", &reg))?;
         for rel in take {
             for parent in rel.ancestors().skip(1) {
                 let _ = fs::remove_dir(dest.join(parent));

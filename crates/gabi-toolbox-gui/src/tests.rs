@@ -43,6 +43,109 @@ fn desktop_views_render_without_system_fonts_or_network() {
     }
 }
 #[test]
+fn launcher_update_waits_for_the_user_and_cannot_be_closed_halfway() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store {
+        home: dir.path().to_path_buf(),
+    };
+    store.preferences(Pref::Dark, false).unwrap();
+    store.configure(None).unwrap();
+    let state = store.state();
+    let offer = r#"{"gabi-toolbox":{"version":"99.0.0","package":{"name":"x","size":1,"digest":null},"extra":null}}"#;
+    std::fs::write(state.join("releases.json"), offer).unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::new(&ctx, Toolbox::new(store).unwrap()).unwrap();
+    let show = |app: &mut Desktop, width: f32, events: Vec<Event>| {
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 612.))),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(raw, |ui| app.render(ui)).textures_delta.clear();
+    };
+    let escape = || Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    // An offer alone starts nothing.
+    assert_eq!(app.launcher_label(true).unwrap(), "Update to 99.0.0");
+    show(&mut app, 1000., vec![]);
+    assert!(app.job.is_none() && app.dialog.is_none());
+    // Escape means later.
+    app.dialog = Some(Dialog::Launcher);
+    show(&mut app, 540., vec![]);
+    show(&mut app, 540., vec![escape()]);
+    assert!(app.job.is_none() && app.dialog.is_none());
+    // While it runs, the dialog stays. Afterwards it reports the failure.
+    let (tx, rx) = mpsc::channel();
+    app.job = Some(Job {
+        id: Some(LAUNCHER.into()),
+        cancel: Default::default(),
+        percent: Default::default(),
+        rx,
+    });
+    app.dialog = Some(Dialog::Launcher);
+    show(&mut app, 1000., vec![]);
+    show(&mut app, 1000., vec![escape()]);
+    assert!(matches!(app.dialog, Some(Dialog::Launcher)));
+    tx.send(Err("offline".into())).unwrap();
+    app.tick(&ctx);
+    assert_eq!(app.launcher_title(), "Update failed");
+    assert!(app.error.is_none());
+    show(&mut app, 1000., vec![]);
+    show(&mut app, 1000., vec![escape()]);
+    assert!(app.dialog.is_none() && app.launcher_error.is_none());
+    // Another copy, such as the CLI, installed the update.
+    std::fs::write(state.join("launcher.json"), "\"99.0.0\"").unwrap();
+    app.refresh();
+    assert_eq!(app.launcher_label(true).unwrap(), "Restart to update");
+    app.dialog = Some(Dialog::Launcher);
+    show(&mut app, 540., vec![]);
+    assert!(app.dialog.is_some());
+}
+#[test]
+fn new_app_list_reaches_an_open_window() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Store {
+        home: d.path().into(),
+    };
+    s.preferences(Pref::Dark, false).unwrap();
+    let mut app = Desktop::new(&Context::default(), Toolbox::new(s.clone()).unwrap()).unwrap();
+    let count = app.rows.len();
+    let last = &app.api.apps[count - 1];
+    app.dialog = Some(Dialog::Install(count - 1, false));
+    // A stored list with a new app in front and the open dialog's app behind it.
+    let list = s.state().join("catalog");
+    std::fs::create_dir_all(&list).unwrap();
+    let json = std::fs::read_to_string(format!(
+        "{}/../../catalog/{}.json",
+        env!("CARGO_MANIFEST_DIR"),
+        last.id
+    ))
+    .unwrap();
+    let mut damaged = last.artwork.clone();
+    damaged.truncate(40);
+    let new = json
+        .replace(&format!("\"{}\"", last.id), "\"aaa\"")
+        .replace(
+            &format!("\"folder\": \"{}\"", last.folder),
+            "\"folder\": \"Aaa\"",
+        );
+    std::fs::write(list.join("aaa.json"), new).unwrap();
+    std::fs::write(list.join("aaa.png"), damaged).unwrap();
+    std::fs::write(list.join(format!("{}.json", last.id)), json).unwrap();
+    std::fs::write(list.join(format!("{}.png", last.id)), &last.artwork).unwrap();
+    let id = last.id.clone();
+    app.refresh();
+    let shown: Vec<_> = app.rows.iter().map(|r| r.id.clone()).collect();
+    assert_eq!(shown, ["aaa".to_owned(), id]);
+    assert_eq!(app.art.len(), 2);
+    assert!(matches!(app.dialog, Some(Dialog::Install(1, false))));
+}
+#[test]
 fn cli_settings_visible_in_running_desktop() {
     let d = tempfile::tempdir().unwrap();
     let s = Store {
