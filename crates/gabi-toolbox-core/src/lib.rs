@@ -4,6 +4,7 @@ mod launcher;
 mod release;
 mod remote;
 mod state;
+mod version;
 pub use catalog::*;
 pub use launcher::*;
 pub use state::*;

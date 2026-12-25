@@ -298,26 +298,30 @@ impl Desktop {
                     check(ui, extra, "Include the command-line tool", font);
                 }
                 let id = row.id.clone();
+                let approved = row.latest.clone();
                 ui.add_space(28.);
                 buttons(ui, |ui| {
                     if primary(ui, Some(Icon::Install), "Install") {
-                        self.start(Action::Install(id, *extra));
+                        self.start(Action::Install(id, *extra, approved));
                         out.close = true
                     }
                     cancel(ui, out);
                 });
             }
             Dialog::Remove(i, keep) => {
+                let data = self.api.apps[*i].data.join(", ");
                 ui.add_space(14.);
-                ui.weak("This removes the app. Files outside its folder stay where they are.");
+                ui.weak("Removes everything in the app folder except saved app data. Files outside the folder are untouched.");
                 ui.add_space(26.);
                 check(ui, keep, "Keep app data and settings", semibold(15.));
                 ui.add_space(4.);
                 let text = if *keep {
-                    RichText::new("They are still there when you reinstall.").weak()
+                    RichText::new(format!(
+                        "Keeps {data} so your settings are still there when you reinstall."
+                    ))
+                    .weak()
                 } else {
-                    let data = self.api.apps[*i].data.join(", ");
-                    RichText::new(format!("Also deletes {data} from the app folder."))
+                    RichText::new(format!("Deletes the entire app folder, including {data}."))
                         .color(ui.visuals().error_fg_color)
                 };
                 let indent = Margin {

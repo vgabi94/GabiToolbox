@@ -24,11 +24,11 @@ pub enum Action {
     List,
     Status(String),
     Check(Option<String>),
-    Install(String, bool),
-    Update(String),
+    Install(String, bool, Option<Release>),
+    Update(String, Option<Release>),
     Open(String),
     Uninstall(String, bool),
-    UpdateLauncher,
+    UpdateLauncher(Option<Release>),
 }
 impl Toolbox {
     pub fn portable() -> Result<Self> {
@@ -58,7 +58,9 @@ impl Toolbox {
             .apps
             .iter()
             .map(|a| {
-                let installed = reg.apps.get(&a.id).map(|p| p.version.clone());
+                let installed = self
+                    .store
+                    .installed_version_in(&root, a, reg.apps.get(&a.id));
                 let latest = cache.get(&a.id).cloned();
                 let folder = root.join(&a.folder);
                 let update_available = installed
@@ -93,9 +95,14 @@ impl Toolbox {
                 let all = id.is_none();
                 let mut errors = vec![];
                 let mut skipped = vec![];
+                let stop_batch = |e: &anyhow::Error| {
+                    e.downcast_ref::<FetchError>()
+                        .is_some_and(FetchError::should_stop_batch)
+                };
                 if all {
                     match store.sync_catalog() {
                         Ok(problems) => skipped = problems,
+                        Err(e) if stop_batch(&e) => return Err(e),
                         Err(e) => errors.push(format!("App list: {e:#}")),
                     }
                 }
@@ -111,22 +118,28 @@ impl Toolbox {
                 };
                 for a in apps {
                     if let Err(e) = store.check(a) {
+                        if stop_batch(&e) {
+                            return Err(e);
+                        }
                         errors.push(format!("{}: {e:#}", a.name));
                     }
                 }
                 if all && let Err(e) = store.check_launcher() {
+                    if stop_batch(&e) {
+                        return Err(e);
+                    }
                     errors.push(format!("{TITLE}: {e:#}"));
                 }
                 ensure!(errors.is_empty(), "{}", errors.join(", "));
                 json!({"apps":fresh.list()?,"launcher":store.launcher()?,"skipped":skipped})
             }
-            Install(id, extra) => {
+            Install(id, extra, approved) => {
                 let a = self.current(&id)?;
                 ensure!(!extra || a.optional.is_some(), "No optional CLI");
-                json!({"installed":id,"version":store.install(a,false,extra,cb)?})
+                json!({"installed":id,"version":store.install(a,false,extra,approved.as_ref(),cb)?})
             }
-            Update(id) => {
-                json!({"updated":id,"version":store.install(self.current(&id)?,true,false,cb)?})
+            Update(id, approved) => {
+                json!({"updated":id,"version":store.install(self.current(&id)?,true,false,approved.as_ref(),cb)?})
             }
             Open(id) => {
                 store.launch(self.app(&id)?)?;
@@ -136,8 +149,8 @@ impl Toolbox {
                 store.uninstall(self.app(&id)?, purge)?;
                 json!({"uninstalled":id,"keptData":!purge})
             }
-            UpdateLauncher => {
-                json!({"updated":LAUNCHER,"version":store.update_launcher(cb)?,"restartRequired":true})
+            UpdateLauncher(approved) => {
+                json!({"updated":LAUNCHER,"version":store.update_launcher(approved.as_ref(),cb)?,"restartRequired":true})
             }
         })
     }

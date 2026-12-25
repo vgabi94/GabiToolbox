@@ -5,6 +5,7 @@
   "repo": "MusicSpin",
   "folder": "MusicSpin",
   "executable": "MusicSpin",
+  "cli": "music-spin",
   "data": [
     ".usrdata"
   ],

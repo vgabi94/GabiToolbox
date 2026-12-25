@@ -1,5 +1,4 @@
 use super::*;
-use crate::Installed;
 use std::cell::RefCell;
 
 /// A repository folder that records its downloads.
@@ -99,28 +98,57 @@ fn installed_apps_stay_manageable_when_their_entry_changes() -> Result<()> {
     let (_home, s, mut repo) = setup()?;
     repo.put("newapp", "NewApp");
     repo.sync(&s)?;
-    let mut registry = s.registry()?;
-    let receipt = Installed {
-        version: "1.0.0".into(),
-        files: BTreeMap::new(),
-        extra: false,
-    };
-    registry.apps.insert("newapp".into(), receipt);
-    s.write("installed.json", &registry)?;
+    let bin = s
+        .catalog()?
+        .into_iter()
+        .find(|a| a.id == "newapp")
+        .unwrap()
+        .binary();
+    let app_dir = s.root()?.join("NewApp");
+    fs::create_dir_all(&app_dir)?;
+    fs::write(app_dir.join(&bin), "exe")?;
+    fs::write(
+        app_dir.join(crate::install::MANAGED_MARKER),
+        "newapp\n1.0.0\n",
+    )?;
     let find = || s.catalog().unwrap().into_iter().find(|a| a.id == "newapp");
 
     repo.put("newapp", "Elsewhere");
     assert_eq!(repo.sync(&s)?.len(), 1);
     assert_eq!(find().unwrap().folder, "NewApp");
 
-    // Taken off the list: kept while installed, then gone.
+    // Taken off the list: kept while installed, then gone once uninstalled from disk.
     repo.remove("newapp");
     for _ in 0..2 {
         assert!(repo.sync(&s)?.is_empty());
         assert!(find().unwrap().retired);
     }
-    registry.apps.clear();
-    s.write("installed.json", &registry)?;
+    fs::remove_dir_all(&app_dir)?;
     assert!(find().is_none());
+    Ok(())
+}
+
+#[test]
+fn catalog_etag_is_invalidated_when_cached_files_are_damaged() -> Result<()> {
+    let (_home, s, repo) = setup()?;
+    repo.sync(&s)?;
+    let dir = s.state().join(LIST);
+    let entries: BTreeMap<String, (String, String)> = read(&dir, false)
+        .into_iter()
+        .map(|e| (e.app.id, (blob(&e.json), blob(&e.app.artwork))))
+        .collect();
+    let first_id = entries.keys().next().unwrap().clone();
+    s.write(
+        CATALOG_ETAG,
+        &Some(CatalogValidator {
+            etag: "\"v1\"".into(),
+            entries,
+        }),
+    )?;
+    assert_eq!(s.valid_catalog_etag().as_deref(), Some("\"v1\""));
+
+    // Corrupting a cached catalog file invalidates the ETag so the next check heals it.
+    fs::write(dir.join(format!("{first_id}.json")), b"{broken")?;
+    assert!(s.valid_catalog_etag().is_none());
     Ok(())
 }

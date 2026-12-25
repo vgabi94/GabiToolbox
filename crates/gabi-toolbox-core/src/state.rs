@@ -1,3 +1,7 @@
+use crate::{
+    App,
+    install::{MANAGED_MARKER, has_marker},
+};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -82,10 +86,14 @@ impl Policy {
         self.enabled && self.allowed_tools.iter().any(|s| s == tool)
     }
 }
+/// Fallback receipt for an installed app. `files` is kept empty for backward compatibility
+/// with older running launcher/MCP instances that expect the field to exist.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Installed {
     pub version: String,
+    #[serde(default)]
     pub files: BTreeMap<PathBuf, String>,
+    #[serde(default)]
     pub extra: bool,
 }
 #[derive(Serialize, Deserialize, Debug)]
@@ -111,6 +119,9 @@ impl Store {
                 .into(),
         };
         store.settle_launcher();
+        // Recover interrupted transactions BEFORE migrating legacy folders so the journal
+        // always runs against the original layout.
+        let _ = store.recover_txn();
         let _ = store.adopt_old_layout();
         Ok(store)
     }
@@ -162,6 +173,26 @@ impl Store {
             None => self.default_root(),
         }
     }
+    /// Canonical check matching `installed_version_in`: true when the app is managed or its
+    /// executable version is detectable on disk.
+    pub fn is_app_installed_in(&self, root: &Path, app: &App) -> bool {
+        let receipt = self
+            .registry()
+            .ok()
+            .and_then(|mut r| r.apps.remove(&app.id));
+        self.installed_version_in(root, app, receipt.as_ref())
+            .is_some()
+    }
+    /// Non-recursive check used while loading the catalog to see whether an app is on disk.
+    pub(crate) fn is_installed_on_disk(&self, app: &App) -> bool {
+        if let Ok(settings) = self.settings()
+            && let Some(root) = settings.root
+        {
+            return self.is_app_installed_in(&root, app);
+        }
+        self.is_app_installed_in(&self.home.join(APPS), app)
+            || self.is_app_installed_in(&self.home, app)
+    }
     /// Early versions kept apps directly beside the launcher. Such a copy stays in use
     /// until `adopt_old_layout` has moved it.
     pub fn default_root(&self) -> Result<PathBuf> {
@@ -181,12 +212,13 @@ impl Store {
             if !dir.is_dir() || self.home.join(APPS).join(&app.folder).exists() {
                 continue;
             }
-            let installed = registry.apps.contains_key(&app.id);
+            let installed = registry.apps.contains_key(&app.id)
+                && (dir.join(app.binary()).is_file() || has_marker(&dir, &app.id));
             // Settings kept after an uninstall move as well, but nobody else's folder does.
             let mut ours = true;
             for entry in fs::read_dir(&dir)? {
                 let name = entry?.file_name();
-                ours &= app.data.iter().any(|d| name == d.as_str());
+                ours &= app.data.iter().any(|d| name == d.as_str()) || name == MANAGED_MARKER;
             }
             if installed || ours {
                 found.push((app.folder, installed));
@@ -197,14 +229,17 @@ impl Store {
     /// Move apps from beside the launcher into its app folder: all of them, or none when
     /// one is in use. The next start tries again.
     pub(crate) fn adopt_old_layout(&self) -> Result<()> {
-        if self.settings()?.root.is_some() || self.old_layout()?.is_empty() {
+        if self.settings()?.root.is_some()
+            || self.has_pending_txns()
+            || self.old_layout()?.is_empty()
+        {
             return Ok(());
         }
         let _guard = self.lock("operation.lock")?;
         let apps = self.home.join(APPS);
         let mut moves = vec![];
         for (folder, _) in self.old_layout()? {
-            crate::install::check_path(&self.home, Path::new(&folder))?;
+            crate::install::check_path_below(&self.home, Path::new(&folder))?;
             moves.push((self.home.join(&folder), apps.join(&folder)));
         }
         let unused = tempfile::tempdir_in(self.state())?;
@@ -239,11 +274,21 @@ impl Store {
     pub fn configure(&self, root: Option<&Path>) -> Result<PathBuf> {
         let _guard = self.lock("operation.lock")?;
         let mut s = self.settings()?;
+        self.recover_txn_locked(None)?;
+        ensure!(
+            !self.has_pending_txns(),
+            "Finish pending recovery before changing the apps folder."
+        );
         let root = root.map(std::path::absolute).transpose()?;
         let default = self.default_root()?;
         let path = root.as_deref().unwrap_or(&default);
+        let current = s.root.as_deref().unwrap_or(&default);
+        let any_installed = self
+            .catalog()?
+            .iter()
+            .any(|a| self.is_app_installed_in(current, a));
         ensure!(
-            self.registry()?.apps.is_empty() || path == self.root()?,
+            !any_installed || path == current,
             "Uninstall managed apps before changing the folder. Kept data stays in the old location."
         );
         fs::create_dir_all(path)?;

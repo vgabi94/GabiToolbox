@@ -31,7 +31,7 @@ impl Desktop {
     }
     pub(super) fn launcher_status(&self) -> String {
         let state = &self.launcher;
-        if state.update_available {
+        let base = if state.update_available {
             let next = self.next_version();
             format!("Version {next} is available. You have {}.", state.installed)
         } else if state.restart_required {
@@ -43,6 +43,10 @@ impl Desktop {
             format!("Version {} is up to date.", state.version)
         } else {
             format!("Version {}", state.version)
+        };
+        match &self.startup_check_error {
+            Some(err) => format!("{base} · {err}"),
+            None => base,
         }
     }
     /// The button in Settings.
@@ -182,7 +186,11 @@ impl Desktop {
     fn update_button(&mut self, ui: &mut Ui, icon: Icon, label: &str) {
         ui.add_enabled_ui(self.job.is_none(), |ui| {
             if primary(ui, Some(icon), label) {
-                self.start(Action::UpdateLauncher)
+                let stale = self.launcher_error.as_deref().is_some_and(|e| {
+                    e.contains("Check for updates and try again") || e.contains("was not found")
+                });
+                let approved = (!stale).then(|| self.launcher.latest.clone()).flatten();
+                self.start(Action::UpdateLauncher(approved))
             }
         });
     }

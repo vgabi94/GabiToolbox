@@ -48,8 +48,8 @@ fn action(tool: &str, args: Value) -> Result<Action> {
         "list_apps" => Action::List,
         "app_status" => Action::Status(id()?),
         "check_updates" => Action::Check(obj.contains_key("id").then(id).transpose()?),
-        "install" => Action::Install(id()?, false),
-        "update" => Action::Update(id()?),
+        "install" => Action::Install(id()?, false, None),
+        "update" => Action::Update(id()?, None),
         "open" => Action::Open(id()?),
         "uninstall" => {
             ensure!(args["confirm"] == true, "Confirm uninstall explicitly");
@@ -80,7 +80,7 @@ impl ServerHandler for Server {
             "Install an app into the configured folder",
             "Update an installed app",
             "Launch an installed app",
-            "Remove an app, retaining user data",
+            "Remove the app folder while retaining declared user data",
         ];
         Ok(ListToolsResult::with_all_items(
             TOOLS

@@ -1,8 +1,8 @@
 //! Updates the launcher's own files. Nothing here runs without a request from the user.
 use crate::{
-    APPS, App, Progress, Release, Store, VERSION, download,
-    install::{check_path, file_list, transact, unpack},
-    is_newer,
+    APPS, App, FetchError, Progress, Release, Store, VERSION, download,
+    install::{check_path_below, file_list, transact, unpack},
+    is_newer, validate_approved,
 };
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -68,7 +68,7 @@ impl Store {
             return Ok(None);
         }
         match self.check(&app) {
-            Err(e) if matches!(e.downcast_ref(), Some(ureq::Error::StatusCode(404))) => {
+            Err(e) if matches!(e.downcast_ref(), Some(FetchError::NotFound)) => {
                 let _guard = self.lock("cache.lock")?;
                 let mut cache = self.cache()?;
                 if cache.remove(LAUNCHER).is_some() {
@@ -79,12 +79,26 @@ impl Store {
             found => found.map(Some),
         }
     }
-    pub fn update_launcher(&self, progress: &mut Progress<'_>) -> Result<String> {
+    pub fn update_launcher(
+        &self,
+        approved: Option<&Release>,
+        progress: &mut Progress<'_>,
+    ) -> Result<String> {
         let _guard = self.lock("operation.lock")?;
         let app = package()?;
-        let release = self
-            .check_launcher()?
-            .context("No launcher release is available")?;
+        let release = match approved {
+            Some(rel) => {
+                validate_approved(&app, rel, false).map_err(|_| {
+                    anyhow::anyhow!(
+                        "The release metadata changed. Check for updates and try again."
+                    )
+                })?;
+                rel.clone()
+            }
+            None => self
+                .check_launcher()?
+                .context("No launcher release is available")?,
+        };
         ensure!(
             is_newer(&release.version, &self.launcher()?.installed),
             "Already up to date"
@@ -111,9 +125,9 @@ impl Store {
         // Apps and settings share this folder, so a package must never reach into them.
         let mut reserved = vec![".usrdata".to_owned(), APPS.to_owned()];
         reserved.extend(self.catalog()?.into_iter().map(|a| a.folder));
-        let mut files: Vec<PathBuf> = file_list(stage)?.into_keys().collect();
+        let mut files: Vec<PathBuf> = file_list(stage)?;
         for rel in &files {
-            check_path(&self.home, rel)?;
+            check_path_below(&self.home, rel)?;
             let top = rel.iter().next().unwrap().to_string_lossy();
             ensure!(
                 !reserved.iter().any(|r| r.eq_ignore_ascii_case(&top)),

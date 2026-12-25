@@ -50,9 +50,13 @@ fn apps_beside_the_launcher_move_into_the_app_folder() {
     };
     registry.apps.insert("musicspin-nano".into(), receipt);
     s.write("installed.json", &registry).unwrap();
+    let nano_bin = format!(
+        "MusicSpinNano/musicspin-nano{}",
+        std::env::consts::EXE_SUFFIX
+    );
     // One installed app, one with only kept settings, and one folder that is not ours.
     for file in [
-        "MusicSpinNano/app.exe",
+        nano_bin.as_str(),
         "MusicSpin/.usrdata/list",
         "VVO/holiday.jpg",
     ] {
@@ -71,7 +75,7 @@ fn apps_beside_the_launcher_move_into_the_app_folder() {
     s.adopt_old_layout().unwrap();
     let apps = s.root().unwrap();
     assert_eq!(apps, s.home.join(APPS));
-    assert!(apps.join("MusicSpinNano/app.exe").exists());
+    assert!(apps.join(&nano_bin).exists());
     assert!(apps.join("MusicSpin/.usrdata/list").exists());
     assert!(s.home.join("VVO/holiday.jpg").exists());
 }

@@ -106,6 +106,8 @@ enum Dialog {
 }
 struct Job {
     id: Option<String>,
+    silent: bool,
+    is_check: bool,
     cancel: Arc<AtomicBool>,
     percent: Arc<AtomicU64>,
     rx: mpsc::Receiver<Result<(), String>>,
@@ -119,6 +121,8 @@ struct Desktop {
     launcher: Launcher,
     /// Why the last launcher update did not work.
     launcher_error: Option<String>,
+    /// Quiet note shown in Settings when an automatic startup check fails (e.g. offline).
+    startup_check_error: Option<String>,
     art: Vec<TextureHandle>,
     logo: TextureHandle,
     settings: Settings,
@@ -146,6 +150,7 @@ impl Desktop {
             rows,
             launcher,
             launcher_error: None,
+            startup_check_error: None,
             root,
             logo: texture(ctx, "logo", LOGO),
             preferences: false,
@@ -164,35 +169,54 @@ impl Desktop {
             store.clean_launcher_update();
         });
         if this.settings.check_on_startup {
-            this.start(Action::Check(None));
+            this.run_job(Action::Check(None), true);
         }
         Ok(this)
     }
     fn start(&mut self, op: Action) {
+        self.run_job(op, false);
+    }
+    fn run_job(&mut self, op: Action, silent: bool) {
         if self.job.is_some() {
-            self.error = Some("Another operation is in progress.".into());
+            if !silent {
+                self.error = Some("Another operation is in progress.".into());
+            }
             return;
         }
-        self.error = None;
-        self.launcher_error = None;
+        if !silent {
+            self.error = None;
+            self.launcher_error = None;
+            if matches!(op, Action::Check(_)) {
+                self.startup_check_error = None;
+            }
+        }
         let id = match &op {
-            Action::UpdateLauncher => Some(LAUNCHER.to_owned()),
-            Action::Install(s, _) | Action::Update(s) | Action::Uninstall(s, _) => Some(s.clone()),
+            Action::UpdateLauncher(_) => Some(LAUNCHER.to_owned()),
+            Action::Install(s, ..) | Action::Update(s, _) | Action::Uninstall(s, _) => {
+                Some(s.clone())
+            }
             _ => None,
         };
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let percent = Arc::new(AtomicU64::new(0));
+        let is_check = matches!(op, Action::Check(_));
         self.job = Some(Job {
             id,
+            silent,
+            is_check,
             cancel: cancel.clone(),
             percent: percent.clone(),
             rx,
         });
         let api = self.api.clone();
-        self.retry = match op {
-            Action::Install(..) | Action::Update(_) | Action::Check(_) => Some(op.clone()),
-            _ => None,
+        self.retry = if silent {
+            None
+        } else {
+            match op {
+                Action::Install(..) | Action::Update(..) | Action::Check(_) => Some(op.clone()),
+                _ => None,
+            }
         };
         std::thread::spawn(move || {
             let result = api.execute(op, &mut |n, total| {
@@ -250,13 +274,29 @@ impl Desktop {
             ctx.request_repaint_after(Duration::from_millis(80));
             let result = job.rx.try_recv();
             let launcher = job.id.as_deref() == Some(LAUNCHER);
+            let silent = job.silent;
+            let is_check = job.is_check;
             match result {
                 Err(mpsc::TryRecvError::Empty) => return,
                 Ok(Err(_)) if launcher && job.cancel.load(Ordering::Relaxed) => (),
                 Ok(Err(e)) if launcher => self.launcher_error = Some(e),
-                Ok(Err(e)) => self.error = Some(e),
+                Ok(Err(e)) if silent => self.startup_check_error = Some(e),
+                Ok(Err(e)) => {
+                    if e.contains("Check for updates and try again") {
+                        self.retry = Some(Action::Check(None));
+                    }
+                    self.error = Some(e);
+                }
+                Err(_) if silent => {
+                    self.startup_check_error = Some("Startup update check failed.".into())
+                }
                 Err(_) => self.error = Some("Worker stopped unexpectedly".into()),
-                Ok(Ok(())) => self.retry = None,
+                Ok(Ok(())) => {
+                    self.retry = None;
+                    if is_check {
+                        self.startup_check_error = None;
+                    }
+                }
             }
             self.job = None;
             self.refresh()
@@ -507,11 +547,14 @@ impl Desktop {
         } else {
             ui.add_enabled_ui(self.job.is_none(), |ui| {
                 if installed {
-                    if action(ui, Icon::Open, "Open") {
+                    if row.present && action(ui, Icon::Open, "Open") {
                         self.start(Action::Open(row.id.clone()))
                     }
-                    if row.update_available && primary(ui, Some(Icon::Update), "Update") {
-                        self.start(Action::Update(row.id.clone()))
+                    if row.present
+                        && row.update_available
+                        && primary(ui, Some(Icon::Update), "Update")
+                    {
+                        self.start(Action::Update(row.id.clone(), row.latest.clone()))
                     }
                 } else if row.supported && primary(ui, Some(Icon::Install), "Install") {
                     self.dialog = Some(Dialog::Install(i, self.api.apps[i].optional.is_some()))

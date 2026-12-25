@@ -15,6 +15,8 @@ pub struct App {
     pub repo: String,
     pub folder: String,
     pub executable: String,
+    /// Command-line program in the package. Asked for the version where the app itself shows none.
+    pub cli: Option<String>,
     pub data: Vec<String>,
     pub targets: BTreeMap<String, String>,
     pub asset: String,
@@ -64,7 +66,10 @@ pub(crate) fn safe(path: &Path) -> Result<()> {
 pub(crate) fn parse(stem: &str, json: &[u8], artwork: Vec<u8>) -> Result<App> {
     let mut a: App = serde_json::from_slice(json)?;
     ensure!(stem == a.id, "The id must match the file name");
-    for s in [&a.id, &a.folder, &a.executable, &a.repo] {
+    for s in [&a.id, &a.folder, &a.executable, &a.repo]
+        .into_iter()
+        .chain(&a.cli)
+    {
         ensure!(
             !s.is_empty()
                 && s.bytes()

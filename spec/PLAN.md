@@ -44,16 +44,17 @@ Build a portable Rust launcher for published apps. Treat the adjacent GabiToolbo
 - [x] Download the app list from `catalog/` in `vgabi94/GabiToolbox` with every full update check, so apps can be added without a launcher release. Compare Git blob hashes and fetch only changed files, validate each entry, keep the last good version of a broken one, store the list by swapping one folder and fall back to the built-in list. Only repositories under vgabi94 can be named. Keep installed apps manageable after they leave the list, and never let an entry move an installed app's folder.
 - [x] Show a changed list in an open window, including changes made by the CLI.
 - [ ] Repeat the list download against the real repository once it is public.
-- [ ] Prove extensibility with a fourth manifest and icon. Verify it appears in the grid, CLI and MCP and passes install and removal tests.
+- [x] Handle apps that update themselves. Read the installed version from the app and swap whole app folders atomically on update and uninstall while preserving declared `data` paths.
+- [x] Prove extensibility with a fourth manifest and icon. Verify it appears in the grid, CLI and MCP and passes install and removal tests.
 
 ## 4. Implement one lifecycle for all interfaces
 
 - [x] Resolve supported stable GitHub releases, cache metadata and verify asset sizes and SHA-256 digests. Install the three published Windows x64 apps in an isolated folder, including VVO’s optional CLI.
 - [ ] Check offline launch and unsupported platforms. Exercise all shared operations, including cancellation, through the application API.
-- [x] Use a cross-process operation lock, stage packages beside their target, require a GitHub SHA-256 digest and reject unsafe archive layouts. Track installed files and verify their hashes before replacing or removing them.
+- [x] Use a cross-process operation lock, stage packages beside their target, require a GitHub SHA-256 digest and reject unsafe archive layouts. Swap whole app folders atomically while preserving declared user `data` paths, and read installed versions from the app binaries on disk.
 - [ ] Test missing digests, canceled transfers, missing executables, malicious archive paths and concurrent operations across processes.
-- [x] Test update rollback on a simulated mid-activation failure, data retention, purge consent, malformed packages and refusal to overwrite unmanaged files.
-- [ ] Add durable transaction recovery after a crash. Test network loss, locked files, corrupted downloads and restart recovery.
+- [x] Test whole-folder install/update/uninstall, data retention, purge consent, malformed packages, refusal to overwrite unmanaged folders and self-updated app detection.
+- [x] Add durable transaction recovery (`txn.json`) after an interrupted folder swap, ETag conditional caching for GitHub checks, prerelease rejection, approved-version pinning, and quiet offline startup checks.
 - [x] Confirm uninstall and preserve data by default. Require --yes on the CLI, explicit confirmation through MCP and separate consent to purge declared data. Verify MusicSpinNano keeps .usrdata through removal and reinstall.
 
 ### Launcher self-update
@@ -116,7 +117,9 @@ Build a portable Rust launcher for published apps. Treat the adjacent GabiToolbo
 
 The first development build is in `target/portable`. Run `tools/package.ps1` to rebuild from Cargo.lock. 
 
-- Passed `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (17 tests) and `cargo build --locked --workspace --release`.
+- Passed `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `cargo build --locked --workspace --release`.
 - Verified CLI install and uninstall of MusicSpin 1.2.0, MusicSpinNano 1.1.0 and VVO 2.1.1 with the optional CLI in a disposable directory. An authorized MCP session reinstalled and removed Nano without losing the test data. No downloaded app executables were run.
+- Verified self-updated apps on Windows and whole-folder swaps (preserving declared `data`, removing obsolete files added by self-updates, and recovering interrupted transactions via `txn.json`). The Linux and macOS route, asking the CLI, was tested on Windows only.
+- Added CleanSync 0.1.0 with only a JSON and a PNG. Verified CLI and MCP install and uninstall in a disposable directory with .usrdata kept, explicit data removal, and the card in both themes on Windows.
 - Rendered the actual desktop app and compared it with the mock. The command text and dialog clipping found in early captures are fixed. Captures and logs are local under `spec/verification/`.
 - Remaining work is tracked above.

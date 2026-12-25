@@ -5,6 +5,7 @@
   "repo": "MusicSpinNano",
   "folder": "MusicSpinNano",
   "executable": "musicspin-nano",
+  "cli": "music-spin-nano",
   "data": [
     ".usrdata"
   ],

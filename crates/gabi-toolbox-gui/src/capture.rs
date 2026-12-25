@@ -18,6 +18,8 @@ fn pretend(app: &mut Desktop, state: &str) {
         std::mem::forget(tx);
         app.job = Some(Job {
             id: Some(LAUNCHER.into()),
+            silent: false,
+            is_check: false,
             cancel: Default::default(),
             percent: Arc::new(AtomicU64::new(42)),
             rx,
@@ -44,7 +46,7 @@ pub fn frame(app: &mut Desktop, ctx: &Context) {
         let frame = ctx.cumulative_frame_nr();
         if frame == 0 && !app.launcher.restart_required {
             app.job = None;
-            app.start(Action::UpdateLauncher);
+            app.start(Action::UpdateLauncher(None));
             app.dialog = Some(Dialog::Launcher);
         }
         if frame > 0 && app.job.is_none() {

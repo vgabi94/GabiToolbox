@@ -35,7 +35,7 @@ enum Cmd {
     Open {
         id: String,
     },
-    /// Keep app data unless --remove-data is also given.
+    /// Remove the app folder, keeping declared app data unless --remove-data is given.
     Uninstall {
         id: String,
         #[arg(long)]
@@ -84,9 +84,9 @@ fn run(args: Args) -> Result<Value> {
         Cmd::List => Action::List,
         Cmd::Status { id } => Action::Status(id),
         Cmd::Check { id } => Action::Check(id),
-        Cmd::Install { id, with_cli } => Action::Install(id, with_cli),
+        Cmd::Install { id, with_cli } => Action::Install(id, with_cli, None),
         Cmd::Open { id } => Action::Open(id),
-        Cmd::Update { id } => Action::Update(id),
+        Cmd::Update { id } => Action::Update(id, None),
         Cmd::Uninstall {
             id,
             yes,
@@ -95,7 +95,7 @@ fn run(args: Args) -> Result<Value> {
             ensure!(yes, "Pass --yes to confirm uninstall");
             Action::Uninstall(id, remove_data)
         }
-        Cmd::SelfUpdate { yes: true } => Action::UpdateLauncher,
+        Cmd::SelfUpdate { yes: true } => Action::UpdateLauncher(None),
         Cmd::SelfUpdate { yes: false } => {
             tb.store.check_launcher()?;
             return Ok(json!({"launcher":tb.store.launcher()?}));

@@ -1,12 +1,12 @@
 //! Keeps the app list in step with the catalog folder of the launcher's GitHub repository.
 use crate::{
-    App, Store,
+    App, FetchError, Store,
     catalog::{Entry, bundled, parse},
     launcher::package,
-    release::{get, host},
+    release::{Response, get, get_conditional, host, read_body},
 };
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -19,6 +19,7 @@ use tempfile::tempdir_in;
 /// Holds the downloaded list. Apps that left it but are installed are in RETIRED below it.
 const LIST: &str = "catalog";
 const RETIRED: &str = "retired";
+const CATALOG_ETAG: &str = "catalog-etag.json";
 const LARGEST: u64 = 2_000_000;
 
 #[derive(Deserialize)]
@@ -27,6 +28,14 @@ struct Listed {
     sha: String,
     size: u64,
 }
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogValidator {
+    etag: String,
+    entries: BTreeMap<String, (String, String)>,
+}
+
 /// Git's own name for a file with this content.
 fn blob(data: &[u8]) -> String {
     let mut h = Sha1::new();
@@ -71,10 +80,9 @@ impl Store {
         if list.is_empty() {
             list = bundled()?;
         }
-        let registry = self.registry()?;
         for old in read(&dir.join(RETIRED), true) {
             let known = list.iter().any(|e| e.app.id == old.app.id);
-            if !known && registry.apps.contains_key(&old.app.id) {
+            if !known && self.is_installed_on_disk(&old.app) {
                 list.push(old);
             }
         }
@@ -84,6 +92,24 @@ impl Store {
     pub fn catalog_stamp(&self) -> Option<SystemTime> {
         fs::metadata(self.state().join(LIST)).ok()?.modified().ok()
     }
+    /// Returns the stored catalog ETag only when every expected file on disk is intact.
+    fn valid_catalog_etag(&self) -> Option<String> {
+        let validator: Option<CatalogValidator> = self.load(CATALOG_ETAG).ok()?;
+        let validator = validator?;
+        if validator.etag.is_empty() || validator.entries.is_empty() {
+            return None;
+        }
+        let dir = self.state().join(LIST);
+        for (id, (json_sha, png_sha)) in &validator.entries {
+            let json = fs::read(dir.join(format!("{id}.json"))).ok()?;
+            let png = fs::read(dir.join(format!("{id}.png"))).ok()?;
+            if blob(&json) != *json_sha || blob(&png) != *png_sha {
+                return None;
+            }
+            parse(id, &json, png).ok()?;
+        }
+        Some(validator.etag)
+    }
     /// Fetch the list. Returns the entries that could not be used, with the reason.
     pub fn sync_catalog(&self) -> Result<Vec<String>> {
         let repo = package()?.repo;
@@ -91,20 +117,42 @@ impl Store {
             "{}/repos/vgabi94/{repo}/contents/catalog",
             host("api.github.com")
         );
-        let listed: Vec<Listed> = match get(&url, 25) {
-            // Nothing is published yet.
-            Err(e) if matches!(e.downcast_ref(), Some(ureq::Error::StatusCode(404))) => {
-                return Ok(vec![]);
-            }
-            body => serde_json::from_slice(&body?.read_to_vec()?)?,
-        };
-        self.apply_catalog(listed, |name| {
+        let stored_etag = self.valid_catalog_etag();
+        let (etag, listed): (Option<String>, Vec<Listed>) =
+            match get_conditional(&url, 25, stored_etag.as_deref()) {
+                Ok(Response::NotModified) => return Ok(vec![]),
+                // Nothing is published yet.
+                Err(e) if matches!(e.downcast_ref(), Some(FetchError::NotFound)) => {
+                    return Ok(vec![]);
+                }
+                Ok(Response::Ok { etag, body }) => {
+                    let bytes = read_body(body)?;
+                    (etag, serde_json::from_slice(&bytes)?)
+                }
+                Err(e) => return Err(e),
+            };
+        let problems = self.apply_catalog(listed, |name| {
             let url = format!(
                 "{}/vgabi94/{repo}/HEAD/catalog/{name}",
                 host("raw.githubusercontent.com")
             );
-            Ok(get(&url, 60)?.read_to_vec()?)
-        })
+            read_body(get(&url, 60)?)
+        })?;
+        if problems.is_empty()
+            && let Some(tag) = etag
+        {
+            let dir = self.state().join(LIST);
+            let entries: BTreeMap<String, (String, String)> = read(&dir, false)
+                .into_iter()
+                .map(|e| (e.app.id, (blob(&e.json), blob(&e.app.artwork))))
+                .collect();
+            if !entries.is_empty() {
+                let _ = self.write(CATALOG_ETAG, &Some(CatalogValidator { etag: tag, entries }));
+            }
+        } else {
+            let _ = fs::remove_file(self.state().join(CATALOG_ETAG));
+        }
+        Ok(problems)
     }
     fn apply_catalog(
         &self,
@@ -112,11 +160,11 @@ impl Store {
         fetch: impl Fn(&str) -> Result<Vec<u8>>,
     ) -> Result<Vec<String>> {
         let _guard = self.lock("catalog.lock")?;
-        let registry = self.registry()?;
         let mut current: BTreeMap<String, Entry> = BTreeMap::new();
         for e in self.entries()? {
             current.insert(e.app.id.clone(), e);
         }
+        let is_installed = |e: &Entry| self.is_installed_on_disk(&e.app);
         let mut names: BTreeMap<String, [Option<Listed>; 2]> = BTreeMap::new();
         for file in listed {
             let Some((stem, kind)) = file.name.rsplit_once('.') else {
@@ -133,8 +181,13 @@ impl Store {
         ensure!(!names.is_empty(), "The online app list is empty");
 
         let mut retired: Vec<Entry> = vec![];
-        for id in registry.apps.keys().filter(|id| !names.contains_key(*id)) {
-            retired.extend(current.remove(id));
+        let retired_ids: Vec<String> = current
+            .iter()
+            .filter(|(id, e)| !names.contains_key(*id) && is_installed(e))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in retired_ids {
+            retired.extend(current.remove(&id));
         }
         // Two apps must never share a folder.
         let mut folders: HashSet<String> = retired
@@ -170,9 +223,11 @@ impl Store {
                     "Another app uses the folder {}",
                     app.folder
                 );
-                if registry.apps.contains_key(&stem) {
+                if let Some(prev) = &old
+                    && is_installed(prev)
+                {
                     ensure!(
-                        old.as_ref().is_some_and(|e| e.app.folder == app.folder),
+                        prev.app.folder == app.folder,
                         "The folder of an installed app cannot change"
                     );
                 }
@@ -181,7 +236,12 @@ impl Store {
             let entry = match new() {
                 Ok(entry) => Some(entry),
                 // No connection says nothing about the entry itself.
-                Err(e) if e.downcast_ref::<ureq::Error>().is_some() => return Err(e),
+                Err(e)
+                    if e.downcast_ref::<FetchError>().is_some()
+                        || e.downcast_ref::<ureq::Error>().is_some() =>
+                {
+                    return Err(e);
+                }
                 Err(e) => {
                     problems.push(format!("{stem}: {e:#}"));
                     old.filter(|e| !folders.contains(&e.app.folder.to_lowercase()))

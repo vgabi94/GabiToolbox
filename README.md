@@ -15,8 +15,9 @@ Every interface shares the same local registry, settings, permissions, and verif
 
 ### App Management & Verified Installs
 - **One launcher for every app:** Browse, install, launch, update, and uninstall catalog apps (including optional companion components such as CLI tools) from a single portable folder.
-- **Verified packages & safe updates:** Downloads are checked against GitHub SHA-256 asset digests, staged before activation, and tracked by file hash. A modified file can prevent a subsequent update rather than being silently overwritten.
-- **Data-preserving uninstalls:** App settings and playlists are kept by default. Only files recorded during installation and still matching their installed hashes are removed; back up personal files before opting into data removal.
+- **Verified packages & atomic updates:** Downloads are checked against GitHub SHA-256 asset digests and extracted into a staging folder before swapping into place, with automatic startup crash recovery. Installed versions are read directly from each app on disk so self-updated apps stay in sync.
+- **Data-preserving uninstalls:** App folders belong to their apps, while declared user data (such as `.usrdata` or `settings.json`) is kept by default on update and uninstall unless you explicitly opt into deleting it.
+- **Conditional update checks:** Release and catalog checks use HTTP `ETag` / `If-None-Match` conditional requests to skip re-downloading unchanged responses, reject pre-release tags, pin the release version shown before installing, and keep offline startup checks quiet.
 
 ### Online App Catalog & Self-Update
 - **Live catalog without rebuilds:** Every update check refreshes the app list from the `catalog/` folder of `vgabi94/GabiToolbox`. Push a new JSON manifest and PNG card to publish an app with no launcher rebuild required. The last list is cached for offline use with a built-in fallback for first launch, broken entries are skipped cleanly (`gabi-toolbox-cli check` reports why), and removed apps remain launchable and uninstallable where installed. See [Adding an app](docs/adding-apps.md).

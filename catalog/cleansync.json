@@ -1,0 +1,19 @@
+{
+  "id": "cleansync",
+  "name": "CleanSync",
+  "summary": "Folder sync that respects .gitignore",
+  "repo": "CleanSync",
+  "folder": "CleanSync",
+  "executable": "cleansync",
+  "cli": "cleansync-cli",
+  "data": [
+    ".usrdata"
+  ],
+  "targets": {
+    "windows-x86_64": "windows-x86_64.zip",
+    "linux-x86_64": "linux-x86_64.tar.gz",
+    "macos-aarch64": "macos-aarch64.tar.gz"
+  },
+  "asset": "cleansync-v{version}-{platform}",
+  "prefix": "cleansync"
+}

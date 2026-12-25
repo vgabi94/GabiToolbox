@@ -83,6 +83,8 @@ fn launcher_update_waits_for_the_user_and_cannot_be_closed_halfway() {
     let (tx, rx) = mpsc::channel();
     app.job = Some(Job {
         id: Some(LAUNCHER.into()),
+        silent: false,
+        is_check: false,
         cancel: Default::default(),
         percent: Default::default(),
         rx,
@@ -253,4 +255,80 @@ fn drawn_controls_answer_mouse_and_keyboard() {
         frame(&ctx, vec![], &mut on, &mut clicks);
     }
     assert_eq!((on, clicks), ([false, true, false], 1));
+}
+
+#[test]
+fn offline_startup_check_stays_quiet_and_clears_only_after_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store {
+        home: dir.path().to_path_buf(),
+    };
+    store.preferences(Pref::Dark, false).unwrap();
+    store.configure(None).unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::new(&ctx, Toolbox::new(store).unwrap()).unwrap();
+
+    // Silent startup failure stays out of the error banner and shows in Settings.
+    let (tx, rx) = mpsc::channel();
+    app.job = Some(Job {
+        id: None,
+        silent: true,
+        is_check: true,
+        cancel: Default::default(),
+        percent: Default::default(),
+        rx,
+    });
+    tx.send(Err(
+        "Couldn't reach GitHub. Check your internet connection and try again.".into(),
+    ))
+    .unwrap();
+    app.tick(&ctx);
+    assert!(app.error.is_none());
+    assert!(app.launcher_status().contains("Couldn't reach GitHub"));
+
+    // Completing a non-check job (like Open) does NOT clear the startup check note.
+    let (tx, rx) = mpsc::channel();
+    app.job = Some(Job {
+        id: None,
+        silent: false,
+        is_check: false,
+        cancel: Default::default(),
+        percent: Default::default(),
+        rx,
+    });
+    tx.send(Ok(())).unwrap();
+    app.tick(&ctx);
+    assert!(app.launcher_status().contains("Couldn't reach GitHub"));
+
+    // A successful check clears the startup check note.
+    let (tx, rx) = mpsc::channel();
+    app.job = Some(Job {
+        id: None,
+        silent: false,
+        is_check: true,
+        cancel: Default::default(),
+        percent: Default::default(),
+        rx,
+    });
+    tx.send(Ok(())).unwrap();
+    app.tick(&ctx);
+    assert!(!app.launcher_status().contains("Couldn't reach GitHub"));
+
+    // A stale-release failure switches Retry to Action::Check(None).
+    let (tx, rx) = mpsc::channel();
+    app.retry = Some(Action::Update("musicspin".into(), None));
+    app.job = Some(Job {
+        id: Some("musicspin".into()),
+        silent: false,
+        is_check: false,
+        cancel: Default::default(),
+        percent: Default::default(),
+        rx,
+    });
+    tx.send(Err(
+        "The release metadata changed. Check for updates and try again.".into(),
+    ))
+    .unwrap();
+    app.tick(&ctx);
+    assert!(matches!(app.retry, Some(Action::Check(None))));
 }
