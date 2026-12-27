@@ -1393,7 +1393,7 @@ dependencies = [
 
 [[package]]
 name = "gabi-toolbox-api"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "gabi-toolbox-core",
@@ -1404,7 +1404,7 @@ dependencies = [
 
 [[package]]
 name = "gabi-toolbox-cli"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1416,7 +1416,7 @@ dependencies = [
 
 [[package]]
 name = "gabi-toolbox-core"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1435,7 +1435,7 @@ dependencies = [
 
 [[package]]
 name = "gabi-toolbox-gui"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -1451,7 +1451,7 @@ dependencies = [
 
 [[package]]
 name = "gabi-toolbox-mcp"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "gabi-toolbox-api",
