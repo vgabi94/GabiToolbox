@@ -332,3 +332,12 @@ fn offline_startup_check_stays_quiet_and_clears_only_after_check() {
     app.tick(&ctx);
     assert!(matches!(app.retry, Some(Action::Check(None))));
 }
+
+#[test]
+fn app_grid_wraps_at_three_columns_max() {
+    assert_eq!(grid_cols(2000., 4), 3);
+    assert_eq!(grid_cols(2000., 10), 3);
+    assert_eq!(grid_cols(2000., 2), 2);
+    assert_eq!(grid_cols(600., 4), 2);
+    assert_eq!(grid_cols(400., 4), 1);
+}

@@ -91,7 +91,16 @@ const GUTTER: i8 = 8;
 const CARD_GAP: f32 = 20.;
 const CARD_MIN: f32 = 284.;
 const CARD_MAX: f32 = 400.;
+const MAX_COLS: usize = 3;
 const SETTINGS_MAX: f32 = 928.;
+
+fn grid_cols(available_width: f32, count: usize) -> usize {
+    (((available_width + CARD_GAP) / (CARD_MIN + CARD_GAP))
+        .floor()
+        .max(1.) as usize)
+        .min(count.max(1))
+        .min(MAX_COLS)
+}
 /// Banner artwork is drawn at 296 x 128 and keeps that shape at every card width.
 const ART_RATIO: f32 = 128. / 296.;
 enum Dialog {
@@ -416,10 +425,7 @@ impl Desktop {
             });
         });
         ui.add_space(24.);
-        let cols = (((ui.available_width() + CARD_GAP) / (CARD_MIN + CARD_GAP))
-            .floor()
-            .max(1.) as usize)
-            .min(self.rows.len().max(1));
+        let cols = grid_cols(ui.available_width(), self.rows.len());
         let width = ((ui.available_width() + CARD_GAP) / cols as f32 - CARD_GAP)
             .min(CARD_MAX)
             .floor();
@@ -617,7 +623,7 @@ impl Desktop {
                 let widest = if self.preferences {
                     SETTINGS_MAX
                 } else {
-                    self.rows.len().max(2) as f32 * (CARD_MAX + CARD_GAP) - CARD_GAP
+                    self.rows.len().clamp(2, MAX_COLS) as f32 * (CARD_MAX + CARD_GAP) - CARD_GAP
                 };
                 let width = (window - 2. * MARGIN).min(widest).floor();
                 let left = ((window - width) / 2.).floor();
