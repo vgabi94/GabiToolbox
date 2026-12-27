@@ -9,8 +9,6 @@
 
 Every interface shares the same local registry, settings, permissions, and verified installer. Install or update an app from the desktop window, your terminal, or an authorized AI agent, and see the same state everywhere.
 
----
-
 ## Highlights
 
 ### App Management & Verified Installs
@@ -27,8 +25,6 @@ Every interface shares the same local registry, settings, permissions, and verif
 - **Desktop GUI:** Borderless responsive card grid with dark and light themes, Settings, CLI & MCP configuration helper, About, offline License, and Third-party notices views.
 - **Built-in MCP server:** `gabi-toolbox-cli mcp` exposes 7 permission-gated JSON-RPC tools over stdio (`list_apps`, `app_status`, and `check_updates` enabled by default; `install`, `update`, `open`, and `uninstall` opt-in). Permissions are enforced on every call, `uninstall` requires an app ID and `confirm: true` while always retaining user data, and there is no MCP tool for updating the launcher.
 
----
-
 ## Workspace Layout
 
 | Crate | Binary / Library | Description |
@@ -38,8 +34,6 @@ Every interface shares the same local registry, settings, permissions, and verif
 | `crates/gabi-toolbox-gui` | `gabi-toolbox` | `eframe`/`egui` desktop GUI |
 | `crates/gabi-toolbox-cli` | `gabi-toolbox-cli` | CLI and stdio MCP server entry point |
 | `crates/gabi-toolbox-mcp` | `gabi_toolbox_mcp` | `rmcp` stdio MCP server adapting shared API operations with per-call policy checks |
-
----
 
 ## Build & Test
 
@@ -70,8 +64,6 @@ Release binaries are written to:
 
 To publish a launcher release, update the version in `Cargo.toml`, commit, and push a tag `vX.Y.Z` to trigger `.github/workflows/release.yml` (or run `.\tools\package.ps1` locally for Windows). The repository and file pattern are defined in `crates/gabi-toolbox-core/launcher.json`.
 
----
-
 ## Portable Mode & Directory Layout
 
 Gabi's Toolbox is **portable by default** — keep `gabi-toolbox` and `gabi-toolbox-cli` (`.exe` on Windows) together in a writable directory:
@@ -80,8 +72,6 @@ Gabi's Toolbox is **portable by default** — keep `gabi-toolbox` and `gabi-tool
 - **Installed apps:** Default to `<exe_dir>/app/<app-folder>/`, or a custom absolute folder selected on first run (or with `gabi-toolbox-cli root`).
 - **Legacy migration:** Apps installed directly beside the launcher by an earlier build automatically move into `app/` on the next start once none of them is running.
 - **Changing the root:** Changing the apps folder while apps are installed is currently blocked.
-
----
 
 ## CLI Quick Reference
 
@@ -115,8 +105,6 @@ Run these commands from the folder containing the two executables. Add `--json` 
 .\gabi-toolbox-cli.exe mcp
 ```
 
----
-
 ## MCP Configuration for AI Agents
 
 Only `gabi-toolbox-cli` serves MCP. You can copy the ready-to-paste client JSON directly from **CLI & MCP** in the desktop app, or configure any MCP-compatible client with the absolute path to `gabi-toolbox-cli.exe` and the single argument `mcp`:
@@ -141,8 +129,6 @@ claude mcp add gabi-toolbox -- /path/to/gabi-toolbox-cli mcp
 ```
 
 Both the GUI and CLI edit `.usrdata/mcp.json`. By default `list_apps`, `app_status`, and `check_updates` are allowed; `install`, `update`, `open`, and `uninstall` must be enabled explicitly. `--allow` replaces the previous selection, and permission changes apply immediately on the next tool call. A running MCP server keeps the old launcher binary after a self-update until its client restarts it.
-
----
 
 ## Development Note
 
