@@ -40,13 +40,16 @@ Every interface shares the same local registry, settings, permissions, and verif
 Requires a recent stable Rust toolchain (edition 2024). On Windows, install the MSVC C++ build tools and Windows SDK.
 
 ```powershell
-# Format, lint, and run the full test suite
+# Format, lint, and run the full test suite (release profile only)
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --release -- -D warnings
+cargo test --workspace --release
 
 # Build optimized release binaries
 cargo build --workspace --release
+
+# Shorthand aliases configured in .cargo/config.toml (all use --release):
+# cargo b | cargo c | cargo r | cargo t | cargo lint
 
 # Launch the desktop app
 .\target\release\gabi-toolbox.exe

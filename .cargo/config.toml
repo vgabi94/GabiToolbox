@@ -1,0 +1,6 @@
+[alias]
+b = "build --release"
+c = "check --release"
+r = "run --release"
+t = "test --release"
+lint = "clippy --workspace --all-targets --release -- -D warnings"

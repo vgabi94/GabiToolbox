@@ -20,6 +20,7 @@ gabi-toolbox-mcp = { path = "crates/gabi-toolbox-mcp" }
 
 [profile.dev]
 debug = 0
+incremental = false
 
 [profile.release]
 strip = "symbols"
